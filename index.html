@@ -1630,6 +1630,18 @@ function viewTutorials(){
 }
 
 /* ============================================================ DASHBOARD */
+
+/* Dashboard shortcut to the Video Tutorials (presentation only) */
+function dashTutorialCard(){
+  const btns = TUTORIALS.map(t=>`<button class="btn small secondary" style="margin:3px 4px 3px 0" onclick="tutPlay('${t.id}')">▶ ${esc(pick3(t.title))}</button>`).join('');
+  return `<div class="card" style="border-left:4px solid #c2410c;margin-bottom:14px">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+      <h3 style="margin:0">🎬 ${esc(T3('Video Tutorials — learn how to use and fill the app','वीडियो ट्यूटोरियल — ऐप कैसे उपयोग करें और भरें','ਵੀਡੀਓ ਟਿਊਟੋਰੀਅਲ — ਐਪ ਕਿਵੇਂ ਵਰਤਣੀ ਅਤੇ ਭਰਨੀ'))}</h3>
+      <button class="btn" style="background:#c2410c" onclick="go('tutorials')">${esc(T3('Open all tutorials','सभी ट्यूटोरियल खोलें','ਸਾਰੇ ਟਿਊਟੋਰੀਅਲ ਖੋਲ੍ਹੋ'))} →</button>
+    </div>
+    <details style="margin-top:8px"><summary style="cursor:pointer">${esc(T3('Tap a lesson to play it','चलाने के लिए पाठ चुनें','ਚਲਾਉਣ ਲਈ ਪਾਠ ਚੁਣੋ'))}</summary><div style="margin-top:6px">${btns}</div></details>
+  </div>`;
+}
 function viewDashboard(){
   const totalSavings = activeMembers().reduce((s,m)=>s+memberSavingsBalance(m.id),0);
   const activeLoans = DB.loans.filter(l=>l.status!=='Closed');
@@ -1643,6 +1655,7 @@ function viewDashboard(){
   const iAndE = incomeExpenditure(fyStart(), todayStr());
 
   let html = `<div class="section-title"><h2>Dashboard</h2><span class="hint">${fmtDate(todayStr())}</span></div>`;
+  html += dashTutorialCard();
   if(DB.settings.demoDataLoaded){
     html += `<div class="card"><span class="badge amber">DEMO DATA IN APP</span> &nbsp;<span class="hint">Sample records are loaded so you can explore the app. They're tagged internally and never mixed with real figures.</span>
       &nbsp; <button class="btn small secondary" onclick="clearDemoData()">Clear Demo Data</button></div>`;
