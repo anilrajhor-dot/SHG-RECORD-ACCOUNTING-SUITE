@@ -5,6 +5,18 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
 <title>SHG Records & Accounting Suite</title>
 <link rel="stylesheet" href="styles.css">
+<script>
+window.SHG_ERRS=[];window.addEventListener("error",function(e){SHG_ERRS.push((e.message||"error")+(e.filename?" @"+e.filename.split("/").pop()+":"+e.lineno:""));});
+window.addEventListener("load",function(){setTimeout(async function(){
+ var c=document.getElementById("content"); if(c&&c.innerHTML.trim().length>50) return;
+ var exp={"app1.js":412931,"app2.js":238594,"app3.js":363136,"app4.js":62236,"styles.css":14361},rep=[];
+ for(var f in exp){try{var r=await fetch(f+"?v="+Date.now(),{cache:"no-store"});var t=await r.arrayBuffer();rep.push(f+": "+(r.ok?(t.byteLength===exp[f]?"OK":"WRONG SIZE "+t.byteLength+" (should be "+exp[f]+")"):"HTTP "+r.status));}catch(x){rep.push(f+": cannot load")}}
+ var d=document.createElement("div");d.style.cssText="position:fixed;top:0;left:0;right:0;bottom:0;overflow:auto;z-index:99999;background:#fff;color:#111;padding:16px;font:15px/1.5 Arial";
+ d.innerHTML="<h2 style='color:#b91c1c'>App did not start</h2><p>Please send a screenshot of this screen.</p><pre style='white-space:pre-wrap'>"+rep.join("\n")+"\n\nErrors:\n"+(SHG_ERRS.join("\n")||"none")+"</pre>";
+ document.body.appendChild(d);},1500);});
+</script>
+
+<script>function shgMissing(u){var d=document.createElement("div");d.style.cssText="position:fixed;top:0;left:0;right:0;z-index:99999;background:#b91c1c;color:#fff;padding:14px;font:16px Arial";d.textContent="File not found: "+u.split("/").pop()+" — upload it next to index.html (same folder), then refresh.";document.body.appendChild(d);}</script>
 </head>
 <body>
 <div id="app">
@@ -29,10 +41,10 @@
 <button id="aiFab" class="ai-fab no-print" onclick="openAiQuickAsk()" title="Ask AI">💬</button>
 <div id="modalRoot"></div>
 
-<script src="js/app1.js"></script>
-<script src="js/app2.js"></script>
-<script src="js/app3.js"></script>
-<script src="js/app4.js"></script>
+<script src="app1.js" onerror="shgMissing(this.src)"></script>
+<script src="app2.js" onerror="shgMissing(this.src)"></script>
+<script src="app3.js" onerror="shgMissing(this.src)"></script>
+<script src="app4.js" onerror="shgMissing(this.src)"></script>
 
 </body>
 </html>
