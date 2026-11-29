@@ -1574,8 +1574,9 @@ function tutSpeak(id){
     const t = TUTORIALS.find(x=>x.id===id); if(!t) return;
     window.speechSynthesis.cancel();
     const text = pick3(t.title)+'. '+t.steps.map((s,i)=>(i+1)+'. '+pick3(s)).join(' ');
-    const vc = tutVoiceFor(curLang()); if(curLang()!=='en' && !vc){ flash('No '+(curLang()==='hi'?'Hindi':'Punjabi')+' voice on this device — showing text only.','error'); return; }
-    const u = new SpeechSynthesisUtterance(text); u.lang = speechLang(); if(vc) u.voice = vc; window.speechSynthesis.speak(u);
+    const mu = makeUtterance(text, curLang()); if(!mu){ flash('No '+(curLang()==='hi'?'Hindi':'Punjabi')+' voice on this device — showing text only.','error'); return; }
+    if(mu.fallback) flash('ok','Punjabi voice is not installed on this phone — reading with the Hindi voice (accent will differ).');
+    window.speechSynthesis.speak(mu.u);
   }catch(e){ flash('Voice is not available on this device.','error'); }
 }
 function tutStopSpeak(){ try{ window.speechSynthesis.cancel(); }catch(e){} }
@@ -1591,6 +1592,43 @@ function tpl(){ return TUTP.lang || curLang(); }
 function tp(arr){ const l=tpl(); return l==='hi' ? (arr[1]||arr[0]) : (l==='pa' ? (arr[2]||arr[0]) : arr[0]); }
 function tp3(en,hi,pa){ return tp([en,hi,pa]); }
 function tutVoiceFor(l){ try{ const code = l==='hi'?'hi':(l==='pa'?'pa':'en'); const vs = window.speechSynthesis.getVoices()||[]; return vs.find(v=>(v.lang||'').toLowerCase().replace('_','-').startsWith(code)) || null; }catch(e){ return null; } }
+
+/* ---- Speech for Hindi / Punjabi. Many phones (all iPhones) have NO Punjabi voice. When that is the case the
+   Punjabi text is converted letter-by-letter to Devanagari and read by the Hindi voice — the two languages
+   share nearly all sounds, so the result is understandable (with a Hindi accent). Presentation only. ---- */
+const GURMUKHI_MAP = {'ਅ':'अ','ਆ':'आ','ਇ':'इ','ਈ':'ई','ਉ':'उ','ਊ':'ऊ','ਏ':'ए','ਐ':'ऐ','ਓ':'ओ','ਔ':'औ','ੳ':'उ','ੲ':'इ',
+ 'ਕ':'क','ਖ':'ख','ਗ':'ग','ਘ':'घ','ਙ':'ङ','ਚ':'च','ਛ':'छ','ਜ':'ज','ਝ':'झ','ਞ':'ञ','ਟ':'ट','ਠ':'ठ','ਡ':'ड','ਢ':'ढ','ਣ':'ण',
+ 'ਤ':'त','ਥ':'थ','ਦ':'द','ਧ':'ध','ਨ':'न','ਪ':'प','ਫ':'फ','ਬ':'ब','ਭ':'भ','ਮ':'म','ਯ':'य','ਰ':'र','ਲ':'ल','ਵ':'व','ੜ':'ड़','ਸ':'स','ਹ':'ह',
+ '\u0A36':'श','\u0A59':'ख़','\u0A5A':'ग़','\u0A5B':'ज़','\u0A5E':'फ़','\u0A33':'ळ',
+ 'ਾ':'ा','ਿ':'ि','ੀ':'ी','ੁ':'ु','ੂ':'ू','ੇ':'े','ੈ':'ै','ੋ':'ो','ੌ':'ौ','ਂ':'ं','ੰ':'ं','ਁ':'ँ','ਃ':'ः','੍':'्',
+ '੦':'०','੧':'१','੨':'२','੩':'३','੪':'४','੫':'५','੬':'६','੭':'७','੮':'८','੯':'९','।':'।'};
+function gurmukhiToDevanagari(text){
+  const NUK = {'स':'श','ख':'ख़','ग':'ग़','ज':'ज़','फ':'फ़','ल':'ळ'};
+  let out='', geminate=false; const s = String(text).replace(/\u0A38\u0A3C/g,'\u0A36').replace(/\u0A16\u0A3C/g,'\u0A59').replace(/\u0A17\u0A3C/g,'\u0A5A').replace(/\u0A1C\u0A3C/g,'\u0A5B').replace(/\u0A2B\u0A3C/g,'\u0A5E').replace(/\u0A32\u0A3C/g,'\u0A33').replace(/\u0A36/g,'\u0A36');
+  for(const ch of s){
+    if(ch==='ੱ'){ geminate=true; continue; }
+    let d = GURMUKHI_MAP[ch]; if(d===undefined) d = ch;
+    if(geminate && /[क-हड़ढ़ळ]/.test(d)){ out += d+'्'; geminate=false; }
+    out += d;
+  }
+  return out.replace(/਼/g,'');
+}
+function speechPlan(L){
+  if(L==='en') return {lang:'en-IN', voice:tutVoiceFor('en'), tf:x=>x, fallback:false};
+  const v = tutVoiceFor(L);
+  if(v) return {lang:L==='hi'?'hi-IN':'pa-IN', voice:v, tf:x=>x, fallback:false};
+  if(L==='pa'){ const hv = tutVoiceFor('hi'); if(hv) return {lang:'hi-IN', voice:hv, tf:gurmukhiToDevanagari, fallback:true}; }
+  return null;
+}
+function makeUtterance(text, L){
+  try{
+    if(!window.speechSynthesis || typeof SpeechSynthesisUtterance==='undefined') return null;
+    const pl = speechPlan(L); if(!pl) return null;
+    const u = new SpeechSynthesisUtterance(pl.tf(text)); u.lang = pl.lang; if(pl.voice) u.voice = pl.voice;
+    return {u, fallback:pl.fallback};
+  }catch(e){ return null; }
+}
+try{ if(window.speechSynthesis){ window.speechSynthesis.getVoices(); window.speechSynthesis.onvoiceschanged = function(){ try{ window.speechSynthesis.getVoices(); }catch(e){} }; } }catch(e){}
 function tutLang(l){ TUTP.lang = l; clearTimeout(TUTP.timer); tutStopSpeak(); tutDraw(); tutRun(); }
 function tutPlay(id){ TUTP = {id:id, i:0, playing:true, timer:null, lang:TUTP.lang}; tutDraw(); tutRun(); }
 function tutDraw(){
@@ -1606,7 +1644,7 @@ function tutDraw(){
       <div style="font-size:19px;font-weight:700;line-height:1.4">${esc(cap)}</div>
     </div>
     <div style="height:6px;background:#dde5ee;border-radius:3px;margin:12px 0"><div style="height:6px;width:${Math.round((i+1)/n*100)}%;background:#2f6fa8;border-radius:3px"></div></div>
-    ${(window.speechSynthesis && tpl()!=='en' && !tutVoiceFor(tpl()))?`<div class="hint" style="margin-top:8px;color:#b45309">${esc(tp3('','इस फ़ोन में हिन्दी आवाज़ उपलब्ध नहीं है — केवल लिखित चरण दिखेंगे।','ਇਸ ਫ਼ੋਨ ਵਿੱਚ ਪੰਜਾਬੀ ਆਵਾਜ਼ ਉਪਲਬਧ ਨਹੀਂ ਹੈ — ਸਿਰਫ਼ ਲਿਖਤੀ ਕਦਮ ਦਿਖਣਗੇ।'))}</div>`:''}
+    ${(window.speechSynthesis && tpl()!=='en' && !speechPlan(tpl()))?`<div class="hint" style="margin-top:8px;color:#b45309">${esc(tp3('','इस फ़ोन में हिन्दी आवाज़ उपलब्ध नहीं है — केवल लिखित चरण दिखेंगे।','ਇਸ ਫ਼ੋਨ ਵਿੱਚ ਪੰਜਾਬੀ ਆਵਾਜ਼ ਉਪਲਬਧ ਨਹੀਂ ਹੈ — ਸਿਰਫ਼ ਲਿਖਤੀ ਕਦਮ ਦਿਖਣਗੇ।'))}</div>`:((window.speechSynthesis && tpl()==='pa' && speechPlan('pa') && speechPlan('pa').fallback)?`<div class="hint" style="margin-top:8px;color:#b45309">ਇਸ ਫ਼ੋਨ ਵਿੱਚ ਪੰਜਾਬੀ ਆਵਾਜ਼ ਇੰਸਟਾਲ ਨਹੀਂ — ਹਿੰਦੀ ਆਵਾਜ਼ ਨਾਲ ਪੜ੍ਹਿਆ ਜਾ ਰਿਹਾ ਹੈ (ਲਹਿਜ਼ਾ ਵੱਖਰਾ ਹੋਵੇਗਾ)।</div>`:'')}
     <div class="btn-row" style="justify-content:center">
       <button class="btn secondary" onclick="tutStep(-1)">⏮</button>
       <button class="btn" onclick="tutToggle()">${TUTP.playing?'⏸ '+esc(tp3('Pause','रोकें','ਰੋਕੋ')):'▶ '+esc(tp3('Play','चलाएँ','ਚਲਾਓ'))}</button>
@@ -1627,9 +1665,7 @@ function tutRun(){
   try{
     if(window.speechSynthesis && typeof SpeechSynthesisUtterance!=='undefined'){
       window.speechSynthesis.cancel();
-      const L = tpl(); const vc = tutVoiceFor(L);
-      if(L!=='en' && !vc) throw new Error('no voice');
-      const u = new SpeechSynthesisUtterance(text); u.lang = L==='hi'?'hi-IN':(L==='pa'?'pa-IN':'en-IN'); if(vc) u.voice = vc;
+      const mu = makeUtterance(text, tpl()); if(!mu) throw new Error('no voice'); const u = mu.u;
       u.onend = ()=>{ TUTP.timer = setTimeout(next, 900); };
       u.onerror = ()=>{ TUTP.timer = setTimeout(next, 4500); };
       window.speechSynthesis.speak(u); spoke = true;
@@ -1738,10 +1774,10 @@ function readScreenAloud(){
     const root = document.getElementById('modalRoot'); const src = (root && root.innerHTML.trim()) ? root : document.getElementById('content');
     let text = (src.innerText||'').replace(/\s+/g,' ').trim().slice(0,1500);
     if(!text){ return; }
-    const L = curLang(); const vc = tutVoiceFor(L);
-    if(L!=='en' && !vc){ flash('No '+(L==='hi'?'Hindi':'Punjabi')+' voice on this phone. Install one in Settings → Language / Text-to-speech.','error'); render(); return; }
+    const L = curLang(); const mu = makeUtterance(text, L);
+    if(!mu){ flash('error','No '+(L==='hi'?'Hindi':'Punjabi')+' voice on this phone. Install one in Settings → Language / Text-to-speech.'); render(); return; }
     window.speechSynthesis.cancel();
-    const u = new SpeechSynthesisUtterance(text); u.lang = speechLang(); if(vc) u.voice = vc; u.onend=()=>{READ_ON=false;}; READ_ON=true; window.speechSynthesis.speak(u);
+    const u = mu.u; u.onend=()=>{READ_ON=false;}; READ_ON=true; window.speechSynthesis.speak(u);
   }catch(e){}
 }
 
@@ -3128,16 +3164,14 @@ function replayAgendaText(i){
   const item = MEETING_AGENDA[i]; if(!item) return;
   const text = (item.topic?item.topic+'. ':'')+(item.discussion||'');
   if(!text.trim()){ alert('Nothing recorded yet for this agenda item.'); return; }
-  const utter = new SpeechSynthesisUtterance(text);
-  utter.lang = speechLang();
+  const mu = makeUtterance(text, curLang()); const utter = mu ? mu.u : new SpeechSynthesisUtterance(text); if(!mu) utter.lang = speechLang();
   speechSynthesis.cancel(); speechSynthesis.speak(utter);
 }
 function replayAllMinutes(){
   if(!window.speechSynthesis){ alert('Voice playback is not supported on this browser/device.'); return; }
   const text = MEETING_AGENDA.map((item,i)=>('Agenda '+(i+1)+': '+(item.topic||'')+'. '+(item.discussion||''))).join(' ');
   if(!text.trim()){ alert('No minutes recorded yet.'); return; }
-  const utter = new SpeechSynthesisUtterance(text);
-  utter.lang = speechLang();
+  const mu = makeUtterance(text, curLang()); const utter = mu ? mu.u : new SpeechSynthesisUtterance(text); if(!mu) utter.lang = speechLang();
   speechSynthesis.cancel(); speechSynthesis.speak(utter);
 }
 // Consolidated duplicate-posting check for the whole meeting being validated (point 14): same
@@ -9668,7 +9702,7 @@ function aiVoiceStart(){
 }
 function aiSpeak(text){
   if(!aiSpeechSynthAvailable() || !text) return;
-  try{ const u = new SpeechSynthesisUtterance(text); u.lang = speechLang(); window.speechSynthesis.speak(u); }catch(e){}
+  try{ const mu = makeUtterance(text, curLang()); let u; if(mu) u = mu.u; else { u = new SpeechSynthesisUtterance(text); u.lang = speechLang(); } window.speechSynthesis.speak(u); }catch(e){}
 }
 
 /* ---------------- AI Data Quality Auditor (narrates the existing runDataQuality() findings) ---------------- */
