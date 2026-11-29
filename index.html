@@ -1194,6 +1194,7 @@ function toggleSidebar(){ document.getElementById('sidebar').classList.toggle('o
 function closeSidebar(){ document.getElementById('sidebar').classList.remove('open'); document.getElementById('sidebarScrim').classList.remove('show'); }
 
 function render(){
+  integrityGuard();
   buildNav();
   document.getElementById('topShgName').textContent = DB.profile.name || 'Unnamed SHG';
   document.getElementById('topStats').innerHTML =
@@ -1262,6 +1263,7 @@ function render(){
   c.innerHTML = html;
   applyFieldHints(c);
   translatePage();
+  integrityPopupMaybe();
 }
 function closeModal(){ document.getElementById('modalRoot').innerHTML=''; document.body.classList.remove('modal-open'); }
 // `persistent` (default false) skips the tap-outside-to-close overlay behaviour — used only for
@@ -1526,6 +1528,12 @@ const TUTORIALS = [
   ['Open Backup. Press Download Backup after every meeting.','"बैकअप" खोलें। हर बैठक के बाद "बैकअप डाउनलोड" दबाएँ।','"ਬੈਕਅੱਪ" ਖੋਲ੍ਹੋ। ਹਰ ਮੀਟਿੰਗ ਮਗਰੋਂ "ਬੈਕਅੱਪ ਡਾਊਨਲੋਡ" ਦਬਾਓ।'],
   ['Keep the file in WhatsApp saved messages / a pen-drive.','फ़ाइल व्हाट्सऐप सेव्ड मैसेज / पेन-ड्राइव में रखें।','ਫ਼ਾਈਲ ਵਟਸਐਪ ਸੇਵਡ ਮੈਸੇਜ / ਪੈੱਨ-ਡਰਾਈਵ ਵਿੱਚ ਰੱਖੋ।'],
   ['On a new phone, open the app, use Restore and pick the file.','नए फ़ोन में ऐप खोलें, "रीस्टोर" से फ़ाइल चुनें।','ਨਵੇਂ ਫ਼ੋਨ ਵਿੱਚ ਐਪ ਖੋਲ੍ਹੋ, "ਰੀਸਟੋਰ" ਨਾਲ ਫ਼ਾਈਲ ਚੁਣੋ।']]}
+ ,{id:'t10', route:'dataquality', icon:'⚠', title:['10. When an entry is rejected (difference check)','10. जब प्रविष्टि अस्वीकार हो (अंतर जाँच)','10. ਜਦੋਂ ਐਂਟਰੀ ਰੱਦ ਹੋਵੇ (ਫ਼ਰਕ ਜਾਂਚ)'], steps:[
+  ['After every entry the app checks that the books still agree.','हर प्रविष्टि के बाद ऐप जाँचता है कि बहियाँ मेल खाती हैं।','ਹਰ ਐਂਟਰੀ ਮਗਰੋਂ ਐਪ ਜਾਂਚਦੀ ਹੈ ਕਿ ਬਹੀਆਂ ਮੇਲ ਖਾਂਦੀਆਂ ਹਨ।'],
+  ['If an entry would create a difference, it is NOT saved and a pop-up shows the reason.','अंतर पैदा करने वाली प्रविष्टि सेव नहीं होती; पॉप-अप कारण बताता है।','ਫ਼ਰਕ ਪੈਦਾ ਕਰਨ ਵਾਲੀ ਐਂਟਰੀ ਸੇਵ ਨਹੀਂ ਹੁੰਦੀ; ਪੌਪ-ਅੱਪ ਕਾਰਨ ਦੱਸਦਾ ਹੈ।'],
+  ['Read the reason, correct the entry (member, loan or amount) and enter it again.','कारण पढ़ें, प्रविष्टि सुधारें (सदस्य, ऋण या राशि) और फिर दर्ज करें।','ਕਾਰਨ ਪੜ੍ਹੋ, ਐਂਟਰੀ ਠੀਕ ਕਰੋ (ਮੈਂਬਰ, ਕਰਜ਼ਾ ਜਾਂ ਰਕਮ) ਅਤੇ ਦੁਬਾਰਾ ਦਰਜ ਕਰੋ।'],
+  ['For a difference already in the data, press the Fix button in the pop-up.','डेटा में पहले से अंतर हो तो पॉप-अप में "ठीक करें" बटन दबाएँ।','ਡਾਟੇ ਵਿੱਚ ਪਹਿਲਾਂ ਤੋਂ ਫ਼ਰਕ ਹੋਵੇ ਤਾਂ ਪੌਪ-ਅੱਪ ਵਿੱਚ "ਠੀਕ ਕਰੋ" ਬਟਨ ਦਬਾਓ।'],
+  ['The fix is a reversal kept in the Audit Trail — nothing is deleted.','सुधार एक रिवर्सल है जो ऑडिट ट्रेल में रहता है — कुछ डिलीट नहीं होता।','ਸੁਧਾਰ ਇੱਕ ਰਿਵਰਸਲ ਹੈ ਜੋ ਆਡਿਟ ਟ੍ਰੇਲ ਵਿੱਚ ਰਹਿੰਦਾ ਹੈ — ਕੁਝ ਮਿਟਾਇਆ ਨਹੀਂ ਜਾਂਦਾ।']]}
 ];
 let TUT_CUR = 't1';
 function tutVideoLinks(){ if(!DB.settings.videoLinks) DB.settings.videoLinks = {}; return DB.settings.videoLinks; }
@@ -5125,6 +5133,23 @@ function runDataQuality(){
   if(accountBalance('UPI')<0) issues.push({sev:'red', text:'UPI balance is negative.', fix:'Check recent UPI transactions for one posted out of order or for the wrong amount, and reverse or correct it.'});
   // trial balance (reuses the same central calculation as the Trial Balance screen)
   if(generateTrialBalance().diff !== 0) issues.push({sev:'red', text:'Trial Balance does not match.', fix:'This should never happen since every voucher enforces equal debit and credit at posting — it usually means a backup was restored over live data, or the data file was edited outside the app. Open Trial Balance to see the exact difference, or restore your last known-good backup.'});
+  // Sub-ledger vs control account: the total of the individual member / loan / CIF accounts must
+  // equal the control account in the books. A difference means some entry is not attributed.
+  (function(){
+    const memberSet = new Set(DB.members.map(m=>m.id)), loanSet = new Set(DB.loans.map(l=>l.id)), cifSet = new Set(DB.cif.map(c=>c.id));
+    [['MEMBER_SAVINGS','memberId',memberSet,'Members Savings','member'],['MEMBER_LOANS','loanId',loanSet,'Member Loans','loan'],['CIF','cifId',cifSet,'CIF','CIF tranche']].forEach(([code,field,set,label,what])=>{
+      const control = accountBalance(code);
+      let sub = 0; set.forEach(id=>{ const o={}; o[field]=id; sub += accountBalance(code,o); });
+      const d = Math.round((control-sub)*100)/100;
+      if(Math.abs(d) >= 0.5){
+        const bad = DB.transactions.filter(t=>!t.reversed && !t.reversalOf && (t.debit===code||t.credit===code) && (!t[field] || !set.has(t[field]))).map(t=>t.id);
+        issues.push({sev:'red', text:label+' total ('+rupee(control)+') does not match the sum of individual '+what+' accounts ('+rupee(sub)+') — difference '+rupee(d)+'.', fix:'Some '+label+' entry is not linked to a '+what+'. Use the Fix button to reverse the unlinked entry, then post it again against the correct '+what+'.', rev: bad.length?bad.slice(-3):undefined, go: bad.length?undefined:'dataquality', goLabel:'Data Quality Check'});
+      }
+    });
+    // Bank statement difference — only once a statement balance has actually been entered
+    const rc = computeBankRecon();
+    if(rc.statementBalance && !rc.tallies) issues.push({sev:'red', text:'Statement balance differs from the books by '+rupee(rc.diff)+' (Bank Reconciliation).', fix:'Open Bank Reconciliation and add each timing difference (cheque not cleared, bank charge, interest) until the difference becomes zero.', go:'reconciliation', goLabel:'Bank Reconciliation', noBlock:true});
+  })();
   // duplicate members
   const seen = {};
   DB.members.forEach(m=>{ const key=(m.name||'').trim().toLowerCase()+'|'+(m.fatherHusband||'').trim().toLowerCase();
@@ -5224,6 +5249,100 @@ function viewDataQuality(){
   issues.forEach(i=>{ html += `<div class="qcard"><span class="status" style="color:var(--${i.sev==='red'?'red':(i.sev==='amber'?'amber':'green')})"><span class="dot ${i.sev}"></span>${i.sev==='red'?'Error':'Attention Required'}</span><div style="margin-top:5px">${esc(i.text)}</div>${i.fix?`<div class="hint" style="margin-top:5px"><b>Suggested fix:</b> ${esc(i.fix)}</div>`:''}</div>`; });
   html += `</div>`;
   return html;
+}
+
+
+/* ============================================================ INTEGRITY GUARD
+   "No entry is complete if there is a difference."
+   After every user action (render), the books are checked. If a NEW entry has created a difference
+   (Trial Balance, a member/loan/CIF sub-ledger not agreeing with its control account, an entry that
+   cannot be attributed, an over-repaid loan ...) that entry is undone automatically — nothing is
+   saved — and a pop-up shows the reason. Differences already present in the data (e.g. after a
+   restore/import) are shown in a pop-up with a Fix button; fixes are audit-trailed reversals,
+   never deletions. This layer only READS the ledger (via runDataQuality) and restores a snapshot. */
+const GUARD = { enabled:true, snap:null, baseIds:null, baseSig:[], pending:null, shown:new Set(), list:[], busy:false };
+function guardBlockingIssue(i){
+  return i.sev==='red' && /Trial Balance does not match|does not match the sum|references (loan|CIF)|references a member|belongs to a different member|has no (Loan|CIF) ID/.test(i.text) && !/is negative\.?$/.test(i.text);
+}
+function guardLatestTxn(pred){ for(let k=DB.transactions.length-1;k>=0;k--){ const t=DB.transactions[k]; if(!t.reversed && !t.reversalOf && pred(t)) return t; } return null; }
+function integrityFix(issue){
+  try{
+    let t = null, m;
+    if(issue.rev && issue.rev.length){
+      return {label: T3('Fix: reverse entry ','ठीक करें: प्रविष्टि रिवर्स करें ','ਠੀਕ ਕਰੋ: ਐਂਟਰੀ ਰਿਵਰਸ ਕਰੋ ')+issue.rev.map(id=>{const x=DB.transactions.find(y=>y.id===id);return x?x.voucherNo:id;}).join(', '), run:()=>issue.rev.forEach(id=>{ reverseTxn(id,'Auto-fix of difference: '+issue.text.slice(0,80)); })};
+    }
+    if(issue.go) return {label: T3('Fix: open ','ठीक करें: खोलें ','ਠੀਕ ਕਰੋ: ਖੋਲ੍ਹੋ ')+issue.goLabel, run:()=>go(issue.go)};
+    if(m = issue.text.match(/^Transaction (\S+) /)) t = DB.transactions.find(x=>x.voucherNo===m[1] && !x.reversed);
+    else if(/^Cash balance is negative/.test(issue.text)) t = guardLatestTxn(x=>x.credit==='CASH');
+    else if(/^Bank balance is negative/.test(issue.text)) t = guardLatestTxn(x=>x.credit==='BANK');
+    else if(/^UPI balance is negative/.test(issue.text)) t = guardLatestTxn(x=>x.credit==='UPI');
+    else if(m = issue.text.match(/^Loan (\S+) has been repaid/)) t = guardLatestTxn(x=>x.loanId===m[1] && x.credit==='MEMBER_LOANS');
+    else if(/Trial Balance does not match/.test(issue.text)) return {label:T3('Fix: open Trial Balance','ठीक करें: ट्रायल बैलेंस खोलें','ਠੀਕ ਕਰੋ: ਟ੍ਰਾਇਲ ਬੈਲੈਂਸ ਖੋਲ੍ਹੋ'), run:()=>go('trialbalance')};
+    if(t) return {label: T3('Fix: reverse entry ','ठीक करें: प्रविष्टि रिवर्स करें ','ਠੀਕ ਕਰੋ: ਐਂਟਰੀ ਰਿਵਰਸ ਕਰੋ ')+t.voucherNo+' ('+rupee(t.amount)+')', run:()=>reverseTxn(t.id,'Auto-fix of difference: '+issue.text.slice(0,80))};
+    return {label:T3('Fix: open Data Quality Check','ठीक करें: डेटा गुणवत्ता जाँच खोलें','ਠੀਕ ਕਰੋ: ਡਾਟਾ ਗੁਣਵੱਤਾ ਜਾਂਚ ਖੋਲ੍ਹੋ'), run:()=>go('dataquality')};
+  }catch(e){ return null; }
+}
+function guardShowPopup(items, blocked){
+  GUARD.list = items.map(i=>({issue:i, fx: blocked ? {label:T3('Go back and correct the entry','वापस जाकर प्रविष्टि सुधारें','ਵਾਪਸ ਜਾ ਕੇ ਐਂਟਰੀ ਠੀਕ ਕਰੋ'), run:()=>{}} : integrityFix(i)}));
+  const head = blocked
+    ? `<h3 style="color:#b91c1c;margin-top:0">⛔ ${esc(T3('Entry NOT saved — it would create a difference','प्रविष्टि सेव नहीं हुई — इससे अंतर पैदा होता','ਐਂਟਰੀ ਸੇਵ ਨਹੀਂ ਹੋਈ — ਇਸ ਨਾਲ ਫ਼ਰਕ ਪੈਂਦਾ'))}</h3><div class="msg err">${esc(T3('Nothing was changed in your books. Correct the entry as explained below and try again.','आपकी बहियों में कुछ नहीं बदला। नीचे बताए अनुसार प्रविष्टि सुधारकर फिर कोशिश करें।','ਤੁਹਾਡੀਆਂ ਬਹੀਆਂ ਵਿੱਚ ਕੁਝ ਨਹੀਂ ਬਦਲਿਆ। ਹੇਠਾਂ ਦੱਸੇ ਅਨੁਸਾਰ ਐਂਟਰੀ ਠੀਕ ਕਰਕੇ ਫਿਰ ਕੋਸ਼ਿਸ਼ ਕਰੋ।'))}</div>`
+    : `<h3 style="color:#b91c1c;margin-top:0">⚠ ${esc(T3('A difference was found in your records','आपके रिकॉर्ड में अंतर मिला है','ਤੁਹਾਡੇ ਰਿਕਾਰਡ ਵਿੱਚ ਫ਼ਰਕ ਮਿਲਿਆ ਹੈ'))}</h3>`;
+  const rows = GUARD.list.map((x,k)=>`<div style="border:1px solid #fca5a5;background:#fef2f2;border-radius:8px;padding:10px;margin-bottom:8px">
+      <div><b>${esc(T3('Reason','कारण','ਕਾਰਨ'))}:</b> ${esc(x.issue.text)}</div>
+      ${x.issue.fix?`<div class="hint" style="margin-top:4px">${esc(x.issue.fix)}</div>`:''}
+      ${x.fx?`<div style="margin-top:8px"><button class="btn small" onclick="guardRunFix(${k})">🛠 ${esc(x.fx.label)}</button></div>`:''}</div>`).join('');
+  openModal(`<div>${head}${rows}<div class="btn-row"><button class="btn secondary" onclick="closeModal()">${esc(T3('Close','बंद करें','ਬੰਦ ਕਰੋ'))}</button></div></div>`, true);
+}
+function guardRunFix(k){
+  const x = GUARD.list[k]; if(!x || !x.fx) return;
+  try{
+    closeModal();
+    x.fx.run();
+    saveDB();
+    logAudit('INTEGRITY_FIX', x.issue.text.slice(0,120));
+    FLASH = {type:'ok', text:T3('Fix applied (audit-trailed). Books re-checked.','सुधार लागू हुआ (ऑडिट में दर्ज)। बहियाँ फिर जाँची गईं।','ਸੁਧਾਰ ਲਾਗੂ ਹੋਇਆ (ਆਡਿਟ ਵਿੱਚ ਦਰਜ)। ਬਹੀਆਂ ਦੁਬਾਰਾ ਜਾਂਚੀਆਂ ਗਈਆਂ।')};
+  }catch(e){ FLASH = {type:'error', text:'Could not apply the fix: '+e.message}; }
+  render();
+}
+// Called at the start of render(): undo a just-completed action that created a NEW difference.
+function integrityGuard(){
+  if(!GUARD.enabled || GUARD.busy || !DB) return;
+  GUARD.busy = true;
+  try{
+    const reds = runDataQuality().filter(guardBlockingIssue);
+    if(GUARD.snap && GUARD.baseIds){
+      let superset = true; for(const id of GUARD.baseIds){ if(!DB.transactions.some(t=>t.id===id)){ superset=false; break; } }
+      if(superset && DB.transactions.length > GUARD.baseIds.size){
+        const known = new Set(GUARD.baseSig);
+        const fresh = reds.filter(i=>!known.has(i.text));
+        if(fresh.length){
+          const keepRoute = ROUTE;
+          DB = JSON.parse(GUARD.snap);
+          saveDB();
+          GUARD.pending = {blocked:true, items:fresh};
+          FLASH = {type:'error', text:T3('Entry not saved: it would create a difference in the books.','प्रविष्टि सेव नहीं हुई: इससे बहियों में अंतर पैदा होता।','ਐਂਟਰੀ ਸੇਵ ਨਹੀਂ ਹੋਈ: ਇਸ ਨਾਲ ਬਹੀਆਂ ਵਿੱਚ ਫ਼ਰਕ ਪੈਂਦਾ।')};
+          ROUTE = keepRoute;
+        }
+      }
+    }
+    // (re)baseline from the current — now consistent — state
+    GUARD.snap = JSON.stringify(DB);
+    GUARD.baseIds = new Set(DB.transactions.map(t=>t.id));
+    GUARD.baseSig = runDataQuality().filter(guardBlockingIssue).map(i=>i.text);
+  }catch(e){ console.error('integrityGuard', e); }
+  GUARD.busy = false;
+}
+// Called at the end of render(): show the pop-up (never over another open dialog).
+function integrityPopupMaybe(){
+  try{
+    if(!GUARD.enabled || !DB) return;
+    const root = document.getElementById('modalRoot');
+    if(root && root.innerHTML && root.innerHTML.trim()) return;
+    if(GUARD.pending){ const p=GUARD.pending; GUARD.pending=null; guardShowPopup(p.items, p.blocked); return; }
+    const reds = runDataQuality().filter(i=>i.sev==='red' && (guardBlockingIssue(i) || /balance is negative/.test(i.text)));
+    const fresh = reds.filter(i=>!GUARD.shown.has(i.text));
+    if(fresh.length){ fresh.forEach(i=>GUARD.shown.add(i.text)); guardShowPopup(fresh, false); }
+  }catch(e){ console.error('integrityPopupMaybe', e); }
 }
 
 /* ============================================================ HEALTH CHECK */
@@ -8627,6 +8746,8 @@ function viewHelpFeatures(){
     ['Panchsutra — The Five Pillars of a Good SHG','The Dashboard always shows a rolling AVERAGE of the last 6 months for the five DAY-NRLM pillars (Regular Meetings, Regular Savings, Regular Inter-loaning, Timely Repayment, Updated Books of Accounts) — so it never flashes a false 0% on day 1 of a new month. To check one specific month instead, open SHG Grading and use the "Panchsutra — Specific Month" picker.'],
     ['Standard SHG Books / Registers (15 Registers)','Registers (Printable) in the left menu auto-prepares all 15 standard DAY-NRLM registers — Members Register, Minutes Book, Savings Register, Internal Loan Register, Loan Repayment Register, Cash Book, Bank Book, General Ledger, Member-wise Ledger, Stock/Asset Register, Receipts & Payments Account, Income & Expenditure Account, Trial Balance, Balance Sheet and Loan/CIF Register — plus the earlier Meeting, Attendance, Interest and Pass Book registers. Every register has View (print preview), Share (WhatsApp/Email-ready text) and Print buttons.'],
     ['Official NABARD SHG Grading (Format 1 & 2)','SHG Grading also reproduces the official NABARD Fresh-Linkage (Format 1) and Repeat-Linkage (Format 2) grading proformas exactly — indicators, allotted marks, formulas and A/B/C/D grade bands — with its own Period From/To picker. Every figure shows "Basis"/"How this was calculated" so nothing is a black box, and CC Ops (interest servicing, overdrawing) auto-computes from your own Cash Credit ledger wherever possible.'],
+    ['Difference Guard — No Entry Is Saved If It Creates a Difference','After every entry the app checks that the books still agree: the Trial Balance, the total of all member savings / member loans / CIF against the sum of the individual accounts, and that every entry is linked to its member, loan or CIF. If a NEW entry would create a difference it is NOT saved — nothing changes in your books — and a pop-up shows the reason in plain words. If a difference is already in your data (for example after a restore or import) a pop-up shows the reason with a Fix button, such as \'Fix: reverse entry V-00787\'. The Fix is an audit-trailed reversal, never a deletion, and the books are re-checked straight after. A bank statement balance that does not match the books shows a Fix button that opens Bank Reconciliation. Authorised excess repayments (with a reason) are still allowed and shown only as a warning.'],
+    ['Video Tutorials, Field Hints and Punjabi / Hindi / English','Video Tutorials (left menu, or the card at the top of the Dashboard) has 9+ lessons in English, Hindi and Punjabi. Press \'Play video guide\' for an animated, narrated walkthrough with its own language buttons — it works offline. Your own recorded videos (YouTube, Google Drive or .mp4 links) can be added per lesson and language. Under every form field a grey tip shows what to fill with an example, and an orange warning appears at once if the value looks wrong (mobile not 10 digits, IFSC wrong, very large amount, interest rate above 36%, future date). Use the EN / हिं / ਪੰ buttons at the top to change the whole app\'s language. Hindi and Punjabi narration needs a Hindi/Punjabi voice installed on the phone; otherwise the written steps are shown.'],
     ['Automatic Data Quality Checks','After every entry anywhere in the app, Data Quality Check runs automatically. Any critical (red) issue — a negative balance, a Trial Balance mismatch, a mismatched loan schedule — shows as a banner on every screen with a concrete suggested fix, until it is resolved.'],
     ['Cash Can Never Go Negative','The accounting engine itself refuses to post any entry that would take Cash in Hand below zero (except a reversal), so an accidental double-payment or an out-of-order entry is caught immediately, before it ever reaches the ledger.'],
     ['Reducing-Balance Interest Only (New Loans/CIF)','New Loan and new CIF forms now offer only the Reducing-Balance interest method, matching standard SHG/bank practice. Older "Flat"-tagged loans from a restored backup still calculate correctly for backward compatibility.'],
@@ -8773,6 +8894,20 @@ function aiAsk(qRaw){
   const base = {confidence:aiT('Data verified — calculated from this app\'s own stored records','डेटा सत्यापित — इस ऐप के अपने संग्रहीत रिकॉर्ड से गणना की गई')};
   if(!q) return Object.assign({answer:aiT('Please type a question.','कृपया एक प्रश्न लिखें।')}, base, {confidence:'—'});
   const has = (...words)=>words.some(w=>q.includes(w));
+  if(has('not saved','entry rejected','entry was rejected','fix button','difference guard','integrity','प्रविष्टि सेव नहीं','ठीक करें बटन','ਐਂਟਰੀ ਸੇਵ ਨਹੀਂ')) return Object.assign({}, base, {
+    answer: aiT('After every entry the app checks that the books still agree: the Trial Balance, the total of all member savings / member loans / CIF against the sum of the individual accounts, and that every entry is linked to its member, loan or CIF. If a NEW entry would create a difference it is NOT saved — nothing changes in your books — and a pop-up shows the reason in plain words. If a difference is already in your data (for example after a restore or import) a pop-up shows the reason with a Fix button, such as \'Fix: reverse entry V-00787\'. The Fix is an audit-trailed reversal, never a deletion, and the books are re-checked straight after. A bank statement balance that does not match the books shows a Fix button that opens Bank Reconciliation. Authorised excess repayments (with a reason) are still allowed and shown only as a warning.','हर प्रविष्टि के बाद ऐप जाँचता है कि बहियाँ मेल खाती हैं: ट्रायल बैलेंस, सभी सदस्यों की बचत / ऋण / सीआईएफ का कुल अलग-अलग खातों के जोड़ से, और हर प्रविष्टि अपने सदस्य, ऋण या सीआईएफ से जुड़ी है। यदि कोई नई प्रविष्टि अंतर पैदा करे तो वह सेव नहीं होती — बहियों में कुछ नहीं बदलता — और पॉप-अप सरल शब्दों में कारण बताता है। यदि अंतर पहले से डेटा में है (जैसे रीस्टोर या इम्पोर्ट के बाद) तो पॉप-अप कारण के साथ \'ठीक करें\' बटन दिखाता है, जैसे \'Fix: reverse entry V-00787\'। यह सुधार ऑडिट में दर्ज रिवर्सल है, डिलीट नहीं, और तुरंत बहियाँ दोबारा जाँची जाती हैं। बैंक विवरण का शेष बहियों से न मिले तो बटन बैंक मिलान खोलता है। कारण सहित अधिकृत अतिरिक्त वापसी अब भी मान्य है और केवल चेतावनी दिखती है।','ਹਰ ਐਂਟਰੀ ਮਗਰੋਂ ਐਪ ਜਾਂਚਦੀ ਹੈ ਕਿ ਬਹੀਆਂ ਮੇਲ ਖਾਂਦੀਆਂ ਹਨ: ਟ੍ਰਾਇਲ ਬੈਲੈਂਸ, ਸਾਰੇ ਮੈਂਬਰਾਂ ਦੀ ਬੱਚਤ / ਕਰਜ਼ਾ / ਸੀ.ਆਈ.ਐਫ਼. ਦਾ ਕੁੱਲ ਵੱਖਰੇ ਖਾਤਿਆਂ ਦੇ ਜੋੜ ਨਾਲ, ਅਤੇ ਹਰ ਐਂਟਰੀ ਆਪਣੇ ਮੈਂਬਰ, ਕਰਜ਼ੇ ਜਾਂ ਸੀ.ਆਈ.ਐਫ਼. ਨਾਲ ਜੁੜੀ ਹੈ। ਜੇ ਕੋਈ ਨਵੀਂ ਐਂਟਰੀ ਫ਼ਰਕ ਪਾਵੇ ਤਾਂ ਉਹ ਸੇਵ ਨਹੀਂ ਹੁੰਦੀ — ਬਹੀਆਂ ਵਿੱਚ ਕੁਝ ਨਹੀਂ ਬਦਲਦਾ — ਅਤੇ ਪੌਪ-ਅੱਪ ਸਰਲ ਸ਼ਬਦਾਂ ਵਿੱਚ ਕਾਰਨ ਦੱਸਦਾ ਹੈ। ਜੇ ਫ਼ਰਕ ਪਹਿਲਾਂ ਤੋਂ ਡਾਟੇ ਵਿੱਚ ਹੈ (ਜਿਵੇਂ ਰੀਸਟੋਰ ਜਾਂ ਇੰਪੋਰਟ ਮਗਰੋਂ) ਤਾਂ ਪੌਪ-ਅੱਪ ਕਾਰਨ ਸਮੇਤ \'ਠੀਕ ਕਰੋ\' ਬਟਨ ਦਿਖਾਉਂਦਾ ਹੈ। ਇਹ ਸੁਧਾਰ ਆਡਿਟ ਵਿੱਚ ਦਰਜ ਰਿਵਰਸਲ ਹੈ, ਮਿਟਾਉਣਾ ਨਹੀਂ, ਅਤੇ ਤੁਰੰਤ ਬਹੀਆਂ ਦੁਬਾਰਾ ਜਾਂਚੀਆਂ ਜਾਂਦੀਆਂ ਹਨ। ਬੈਂਕ ਸਟੇਟਮੈਂਟ ਦਾ ਬਕਾਇਆ ਬਹੀਆਂ ਨਾਲ ਨਾ ਮਿਲੇ ਤਾਂ ਬਟਨ ਬੈਂਕ ਮਿਲਾਨ ਖੋਲ੍ਹਦਾ ਹੈ। ਕਾਰਨ ਸਮੇਤ ਅਧਿਕਾਰਤ ਵਾਧੂ ਵਾਪਸੀ ਹੁਣ ਵੀ ਮਨਜ਼ੂਰ ਹੈ ਅਤੇ ਸਿਰਫ਼ ਚੇਤਾਵਨੀ ਦਿਖਦੀ ਹੈ।'),
+    figures: aiT(['No figure is calculated here — this explains how the safeguard works.'],['यहाँ कोई आँकड़ा गणना नहीं हुआ — यह सुरक्षा व्यवस्था की व्याख्या है।'],['ਇੱਥੇ ਕੋਈ ਅੰਕੜਾ ਗਣਨਾ ਨਹੀਂ ਹੋਇਆ — ਇਹ ਸੁਰੱਖਿਆ ਪ੍ਰਬੰਧ ਦੀ ਵਿਆਖਿਆ ਹੈ।']),
+    evidence:[aiT('From this app\'s Difference Guard (Help & Training → Features at a Glance)','इस ऐप के अंतर-सुरक्षा (Help & Training → Features at a Glance) से','ਇਸ ਐਪ ਦੀ ਫ਼ਰਕ-ਸੁਰੱਖਿਆ ਤੋਂ')],
+    action: aiT('Open Data Quality Check to see every difference with its Fix.','हर अंतर और उसका सुधार देखने के लिए डेटा गुणवत्ता जाँच खोलें।','ਹਰ ਫ਼ਰਕ ਅਤੇ ਉਸਦਾ ਸੁਧਾਰ ਵੇਖਣ ਲਈ ਡਾਟਾ ਗੁਣਵੱਤਾ ਜਾਂਚ ਖੋਲ੍ਹੋ।'),
+    confidence: aiT('Instructions from this app\'s Help content — no figures are calculated','इस ऐप की सहायता सामग्री से निर्देश — कोई आँकड़ा गणना नहीं किया गया','ਇਸ ਐਪ ਦੀ ਸਹਾਇਤਾ ਸਮੱਗਰੀ ਤੋਂ ਨਿਰਦੇਸ਼ — ਕੋਈ ਅੰਕੜਾ ਗਣਨਾ ਨਹੀਂ ਕੀਤਾ ਗਿਆ')
+  });
+  if(has('video','tutorial','how to use','how to fill','what to fill','hint','suggestion','punjabi','पंजाबी','वीडियो','ਵੀਡੀਓ','ਪੰਜਾਬੀ')) return Object.assign({}, base, {
+    answer: aiT('Video Tutorials (left menu, or the card at the top of the Dashboard) has 9+ lessons in English, Hindi and Punjabi. Press \'Play video guide\' for an animated, narrated walkthrough with its own language buttons — it works offline. Your own recorded videos (YouTube, Google Drive or .mp4 links) can be added per lesson and language. Under every form field a grey tip shows what to fill with an example, and an orange warning appears at once if the value looks wrong (mobile not 10 digits, IFSC wrong, very large amount, interest rate above 36%, future date). Use the EN / हिं / ਪੰ buttons at the top to change the whole app\'s language. Hindi and Punjabi narration needs a Hindi/Punjabi voice installed on the phone; otherwise the written steps are shown.','वीडियो ट्यूटोरियल (बाएँ मेनू में, या डैशबोर्ड के ऊपर के कार्ड में) में अंग्रेज़ी, हिन्दी और पंजाबी में 9+ पाठ हैं। \'वीडियो गाइड चलाएँ\' दबाएँ — भाषा के बटनों सहित एनिमेटेड, आवाज़ वाला निर्देश, बिना इंटरनेट चलता है। अपने रिकॉर्ड किए वीडियो (यूट्यूब, गूगल ड्राइव, .mp4 लिंक) हर पाठ और भाषा के लिए जोड़ सकते हैं। हर खाने के नीचे भूरा सुझाव बताता है क्या भरना है (उदाहरण सहित), और मान गलत लगे तो नारंगी चेतावनी तुरंत दिखती है (मोबाइल 10 अंक नहीं, आईएफ़एससी गलत, बहुत बड़ी राशि, ब्याज 36% से अधिक, भविष्य की तारीख)। पूरे ऐप की भाषा बदलने के लिए ऊपर EN / हिं / ਪੰ बटन दबाएँ। हिन्दी/पंजाबी आवाज़ के लिए फ़ोन में वह आवाज़ इंस्टॉल होनी चाहिए, नहीं तो लिखित चरण दिखते हैं।','ਵੀਡੀਓ ਟਿਊਟੋਰੀਅਲ (ਖੱਬੇ ਮੇਨੂ ਵਿੱਚ, ਜਾਂ ਡੈਸ਼ਬੋਰਡ ਦੇ ਉੱਪਰਲੇ ਕਾਰਡ ਵਿੱਚ) ਵਿੱਚ ਅੰਗਰੇਜ਼ੀ, ਹਿੰਦੀ ਅਤੇ ਪੰਜਾਬੀ ਵਿੱਚ 9+ ਪਾਠ ਹਨ। \'ਵੀਡੀਓ ਗਾਈਡ ਚਲਾਓ\' ਦਬਾਓ — ਭਾਸ਼ਾ ਬਟਨਾਂ ਸਮੇਤ ਐਨੀਮੇਟਡ, ਆਵਾਜ਼ ਵਾਲੀ ਗਾਈਡ, ਬਿਨਾਂ ਇੰਟਰਨੈੱਟ ਚੱਲਦੀ ਹੈ। ਆਪਣੇ ਰਿਕਾਰਡ ਕੀਤੇ ਵੀਡੀਓ (ਯੂਟਿਊਬ, ਗੂਗਲ ਡਰਾਈਵ, .mp4 ਲਿੰਕ) ਹਰ ਪਾਠ ਅਤੇ ਭਾਸ਼ਾ ਲਈ ਜੋੜ ਸਕਦੇ ਹੋ। ਹਰ ਖਾਨੇ ਹੇਠਾਂ ਸਲੇਟੀ ਸੁਝਾਅ ਦੱਸਦਾ ਹੈ ਕੀ ਭਰਨਾ ਹੈ (ਉਦਾਹਰਣ ਸਮੇਤ), ਅਤੇ ਮੁੱਲ ਗਲਤ ਲੱਗੇ ਤਾਂ ਸੰਤਰੀ ਚੇਤਾਵਨੀ ਤੁਰੰਤ ਦਿਖਦੀ ਹੈ। ਪੂਰੀ ਐਪ ਦੀ ਭਾਸ਼ਾ ਬਦਲਣ ਲਈ ਉੱਪਰ EN / ਹਿੰ / ਪੰ ਬਟਨ ਦਬਾਓ। ਹਿੰਦੀ/ਪੰਜਾਬੀ ਆਵਾਜ਼ ਲਈ ਫ਼ੋਨ ਵਿੱਚ ਉਹ ਆਵਾਜ਼ ਇੰਸਟਾਲ ਹੋਣੀ ਚਾਹੀਦੀ ਹੈ, ਨਹੀਂ ਤਾਂ ਲਿਖਤੀ ਕਦਮ ਦਿਖਦੇ ਹਨ।'),
+    figures: aiT(['Lessons: set up profile, add members, import existing data, record a meeting, give a loan, CIF/RF, bank loan, month-end statements, backup, difference check.'],['पाठ: प्रोफ़ाइल, सदस्य, मौजूदा डेटा, बैठक, ऋण, सीआईएफ/आरएफ, बैंक ऋण, माह-अंत विवरण, बैकअप, अंतर जाँच।'],['ਪਾਠ: ਪ੍ਰੋਫ਼ਾਈਲ, ਮੈਂਬਰ, ਮੌਜੂਦਾ ਡਾਟਾ, ਮੀਟਿੰਗ, ਕਰਜ਼ਾ, ਸੀ.ਆਈ.ਐਫ਼./ਆਰ.ਐਫ਼., ਬੈਂਕ ਕਰਜ਼ਾ, ਮਹੀਨਾ-ਅੰਤ ਵਿਵਰਣ, ਬੈਕਅੱਪ, ਫ਼ਰਕ ਜਾਂਚ।']),
+    evidence:[aiT('From this app\'s Video Tutorials page','इस ऐप के वीडियो ट्यूटोरियल पृष्ठ से','ਇਸ ਐਪ ਦੇ ਵੀਡੀਓ ਟਿਊਟੋਰੀਅਲ ਪੰਨੇ ਤੋਂ')],
+    action: aiT('Open Video Tutorials.','वीडियो ट्यूटोरियल खोलें।','ਵੀਡੀਓ ਟਿਊਟੋਰੀਅਲ ਖੋਲ੍ਹੋ।'),
+    confidence: aiT('Instructions from this app\'s Help content — no figures are calculated','इस ऐप की सहायता सामग्री से निर्देश — कोई आँकड़ा गणना नहीं किया गया','ਇਸ ਐਪ ਦੀ ਸਹਾਇਤਾ ਸਮੱਗਰੀ ਤੋਂ ਨਿਰਦੇਸ਼ — ਕੋਈ ਅੰਕੜਾ ਗਣਨਾ ਨਹੀਂ ਕੀਤਾ ਗਿਆ')
+  });
   if(has('monthly statement','monthly member statement','consolidated monthly','print all members','print statement','मासिक विवरण','समेकित')) return Object.assign({}, base, {
     answer: aiT('Monthly Member Statements (left menu → Statements) is the printable monthly record. Choose the Financial Year and Month, click Generate Monthly Statements, then View/Print each member or use Print All Members.','मासिक सदस्य विवरण (बाएँ मेनू → Statements) मुद्रण योग्य मासिक अभिलेख है। वित्तीय वर्ष और माह चुनें, Generate Monthly Statements दबाएँ, फिर हर सदस्य को देखें/प्रिंट करें या Print All Members उपयोग करें।'),
     figures: aiT(['Figures are read strictly as at the month-end from the books — never today\'s balances.','Each member: savings, every loan (principal and interest separate), transactions, month-end position.','Consolidated statement: savings and loan summary, CIF/RF/Bank loans shown separately, Receipts & Payments, control checks, signatures.','Print All runs validation first; History records Generated / Printed / Shared / Sent separately.'],['आँकड़े माह-अंत की स्थिति के अनुसार बही से पढ़े जाते हैं — आज के शेष से कभी नहीं।','प्रत्येक सदस्य: बचत, हर ऋण (मूलधन और ब्याज अलग), लेन-देन, माह-अंत स्थिति।','समेकित विवरण: बचत एवं ऋण सारांश, सीआईएफ/आरएफ/बैंक ऋण अलग, प्राप्ति-भुगतान, नियंत्रण जाँच, हस्ताक्षर।','Print All पहले जाँच चलाता है; इतिहास में Generated / Printed / Shared / Sent अलग दर्ज होते हैं।']),
@@ -9368,6 +9503,8 @@ function aiTrainingQuick(q){
 
 /* ============================================================ HELP ASSISTANT (offline, rule-based — not a live/connected AI) */
 const HELP_KB = [
+  {kw:['entry not saved','not saved','entry rejected','fix button','difference guard','integrity','reason and fix','pop-up','popup'], a:'After every entry the app checks that the books still agree: the Trial Balance, the total of all member savings / member loans / CIF against the sum of the individual accounts, and that every entry is linked to its member, loan or CIF. If a NEW entry would create a difference it is NOT saved — nothing changes in your books — and a pop-up shows the reason in plain words. If a difference is already in your data (for example after a restore or import) a pop-up shows the reason with a Fix button, such as \'Fix: reverse entry V-00787\'. The Fix is an audit-trailed reversal, never a deletion, and the books are re-checked straight after. A bank statement balance that does not match the books shows a Fix button that opens Bank Reconciliation. Authorised excess repayments (with a reason) are still allowed and shown only as a warning.'},
+  {kw:['video','tutorial','how to use','how to fill','hint','suggestion','punjabi','hindi language','language','what to fill','वीडियो','ਵੀਡੀਓ'], a:'Video Tutorials (left menu, or the card at the top of the Dashboard) has 9+ lessons in English, Hindi and Punjabi. Press \'Play video guide\' for an animated, narrated walkthrough with its own language buttons — it works offline. Your own recorded videos (YouTube, Google Drive or .mp4 links) can be added per lesson and language. Under every form field a grey tip shows what to fill with an example, and an orange warning appears at once if the value looks wrong (mobile not 10 digits, IFSC wrong, very large amount, interest rate above 36%, future date). Use the EN / हिं / ਪੰ buttons at the top to change the whole app\'s language. Hindi and Punjabi narration needs a Hindi/Punjabi voice installed on the phone; otherwise the written steps are shown.'},
   {kw:['upload','import','existing data','existing shg','already running','migrate','migration','excel','csv','template','bulk','opening savings','existing loan','old data','old records'], a:migrationHelpTextEN()},
   {kw:['savings','saving','collect savings','record savings'], a:'Go to Meetings → Conduct New Meeting and enter each member\'s savings amount, or use Savings → "Record a Standalone Savings / Withdrawal Entry" for a one-off entry. The app posts Debit Cash/Bank, Credit Member Savings automatically.'},
   {kw:['loan','disburse','disbursement','new loan','issue loan'], a:'Record a new loan from Loans → "+ New Loan", or directly inside a Meeting under "New Loan Disbursed at this Meeting". You set the principal, interest rate and number of instalments — nothing is hard-coded.'},
