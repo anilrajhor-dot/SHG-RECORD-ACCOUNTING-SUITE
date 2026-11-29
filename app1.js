@@ -933,6 +933,7 @@ const NAV = [
   {id:'photos', label:'Photo Proof & Logo', icon:'📷'},
   {id:'compare', label:'Compare Groups', icon:'📊'},
   {id:'yearreview', label:'Year in Review', icon:'🎉'},
+  {id:'practice', label:'Practice Mode 🧪', icon:'🧪'},
   {id:'backup', label:'Backup & Restore', icon:'⇅'},
   {id:'settings', label:'Settings', icon:'⚙'},
   {id:'help', label:'Help & Training', icon:'?'},
@@ -961,8 +962,10 @@ function buildNav(){
   }).join('');
 }
 function go(route){ ROUTE = route; location.hash = route; closeSidebar(); render(); window.scrollTo(0,0); }
-function toggleSidebar(){ document.getElementById('sidebar').classList.toggle('open'); document.getElementById('sidebarScrim').classList.toggle('show'); }
-function closeSidebar(){ document.getElementById('sidebar').classList.remove('open'); document.getElementById('sidebarScrim').classList.remove('show'); }
+function toggleSidebar(){ const o=document.getElementById('sidebar').classList.toggle('open'); document.getElementById('sidebarScrim').classList.toggle('show'); lockPage(o); }
+function lockPage(on){ try{ if(on){ LOCKY=window.scrollY||0; document.documentElement.style.overflow='hidden'; document.body.style.overflow='hidden'; document.body.style.touchAction='none'; } else { document.documentElement.style.overflow=''; document.body.style.overflow=''; document.body.style.touchAction=''; if(LOCKY) window.scrollTo(0,LOCKY); } }catch(e){} }
+var LOCKY=0;
+function closeSidebar(){ document.getElementById('sidebar').classList.remove('open'); document.getElementById('sidebarScrim').classList.remove('show'); lockPage(false); }
 
 function render(){
   integrityGuard();
@@ -983,7 +986,7 @@ function render(){
       ledger: viewLedger, trialbalance: viewTrialBalance, statements: viewStatements,
       reconciliation: viewReconciliation, dataquality: viewDataQuality, healthcheck: viewHealthCheck, grading: viewGrading,
       lokos: viewLokos, mcp: viewMCP, bankapp: viewBankLoanApplication, bankloan: viewBankLoanToSHG, closing: viewMonthClosing, audit: viewAudit, reports: viewReports, registers: viewRegisters, memberstatement: viewMemberStatement, monthlystatements: viewMonthlyStatements, consolidatedstatement: viewConsolidatedStatement, statementextract: viewStatementExtract,
-      bulkimport: viewBulkImport, dailyimport: viewDailyEntries, loanhealth: viewLoanHealth, passbooks: viewPassbooks, voiceentry: viewVoiceEntry, bankpack: viewBankPack, photos: viewPhotos, compare: viewCompare, yearreview: viewYearReview,
+      bulkimport: viewBulkImport, dailyimport: viewDailyEntries, loanhealth: viewLoanHealth, practice: viewPractice, passbooks: viewPassbooks, voiceentry: viewVoiceEntry, bankpack: viewBankPack, photos: viewPhotos, compare: viewCompare, yearreview: viewYearReview,
       backup: viewBackup, settings: viewSettings, help: viewHelp, helpai: viewHelpAI, tutorials: viewTutorials,
       aimanager: viewAIManager, aiask: viewAIAsk, aidaily: viewAIDailyReview, aidq: viewAIDataQuality,
       airecovery: viewAILoanRecovery, aimonthend: viewAIMonthEnd, aigrading: viewAIGrading,
@@ -1481,6 +1484,7 @@ const EASY_NAV = [
   {id:'voiceentry', ic:'🎤', t:['Speak the meeting','बोलकर भरें','ਬੋਲ ਕੇ ਭਰੋ']},
   {id:'passbooks', ic:'📱', t:['WhatsApp passbook','व्हाट्सऐप पासबुक','ਵਟਸਐਪ ਪਾਸਬੁੱਕ']},
   {id:'loanhealth', ic:'🚦', t:['Who is late?','कौन देर से है?','ਕੌਣ ਦੇਰ ਨਾਲ ਹੈ?']},
+  {id:'practice', ic:'🧪', t:['Practice (nothing saved)','अभ्यास (कुछ सेव नहीं)','ਅਭਿਆਸ (ਕੁਝ ਸੇਵ ਨਹੀਂ)']},
   {id:'tutorials', ic:'🎬', t:['Learn by video','वीडियो से सीखें','ਵੀਡੀਓ ਤੋਂ ਸਿੱਖੋ']},
   {id:'backup', ic:'💾', t:['Save backup','बैकअप रखें','ਬੈਕਅੱਪ ਰੱਖੋ']},
   {id:'helpai', ic:'❓', t:['Ask for help','मदद माँगें','ਮਦਦ ਮੰਗੋ']}
@@ -1510,6 +1514,7 @@ function viewEasyHome(){
     ['voiceentry','🎤','#0f766e',['Speak the meeting','बोलकर भरें','ਬੋਲ ਕੇ ਭਰੋ'],['Say names and amounts','नाम और राशि बोलें','ਨਾਮ ਅਤੇ ਰਕਮ ਬੋਲੋ']],
     ['passbooks','📱','#16a34a',['WhatsApp passbook','व्हाट्सऐप पासबुक','ਵਟਸਐਪ ਪਾਸਬੁੱਕ'],['Send each member her picture','हर सदस्य को उसकी तस्वीर भेजें','ਹਰ ਮੈਂਬਰ ਨੂੰ ਉਸਦੀ ਤਸਵੀਰ ਭੇਜੋ']],
     ['loanhealth','🚦','#dc2626',['Who is late?','कौन देर से है?','ਕੌਣ ਦੇਰ ਨਾਲ ਹੈ?'],['Green, yellow, red','हरा, पीला, लाल','ਹਰਾ, ਪੀਲਾ, ਲਾਲ']],
+    ['practice','🧪','#7c3aed',['Practice','अभ्यास','ਅਭਿਆਸ'],['Try safely, nothing is saved','सुरक्षित आज़माएँ, कुछ सेव नहीं','ਸੁਰੱਖਿਅਤ ਅਜ਼ਮਾਓ, ਕੁਝ ਸੇਵ ਨਹੀਂ']],
     ['tutorials','🎬','#c2410c',['Learn by video','वीडियो से सीखें','ਵੀਡੀਓ ਤੋਂ ਸਿੱਖੋ'],['Step by step, with voice','चरण-दर-चरण, आवाज़ के साथ','ਕਦਮ-ਦਰ-ਕਦਮ, ਆਵਾਜ਼ ਨਾਲ']],
     ['backup','💾','#475569',['Save backup','बैकअप रखें','ਬੈਕਅੱਪ ਰੱਖੋ'],['Do this after every meeting','हर बैठक के बाद करें','ਹਰ ਮੀਟਿੰਗ ਮਗਰੋਂ ਕਰੋ']],
     ['helpai','❓','#be185d',['Ask for help','मदद माँगें','ਮਦਦ ਮੰਗੋ'],['Type or speak your question','सवाल लिखें या बोलें','ਸਵਾਲ ਲਿਖੋ ਜਾਂ ਬੋਲੋ']]
@@ -1929,6 +1934,7 @@ function practiceStop(){
 function practiceBannerHTML(){
   return PRACTICE.on ? `<div class="msg amber no-print" style="position:sticky;top:0;z-index:50;font-weight:700">🧪 ${esc(stT('PRACTICE MODE — nothing is saved.','अभ्यास मोड — कुछ भी सेव नहीं हो रहा।','ਅਭਿਆਸ ਮੋਡ — ਕੁਝ ਵੀ ਸੇਵ ਨਹੀਂ ਹੋ ਰਿਹਾ।'))} <button class="btn small" onclick="practiceStop()">${esc(stT('Back to my real books','अपनी असली बहियों पर लौटें','ਆਪਣੀਆਂ ਅਸਲੀ ਬਹੀਆਂ ਤੇ ਮੁੜੋ'))}</button></div>` : '';
 }
+function viewPractice(){ return `<div class="section-title"><h2>🧪 ${esc(stT('Practice mode','अभ्यास मोड','ਅਭਿਆਸ ਮੋਡ'))}</h2></div>`+practiceCard()+`<div class="card hint">${esc(stT('Practice uses sample members and loans. Whatever you do is never saved, and your real books stay safe. Tap the orange bar at the top to come back.','अभ्यास में नमूना सदस्य और ऋण होते हैं। आप जो भी करें वह कभी सेव नहीं होता और आपकी असली बहियाँ सुरक्षित रहती हैं। वापस आने के लिए ऊपर की नारंगी पट्टी दबाएँ।','ਅਭਿਆਸ ਵਿੱਚ ਨਮੂਨਾ ਮੈਂਬਰ ਅਤੇ ਕਰਜ਼ੇ ਹੁੰਦੇ ਹਨ। ਜੋ ਵੀ ਕਰੋ ਉਹ ਕਦੇ ਸੇਵ ਨਹੀਂ ਹੁੰਦਾ ਅਤੇ ਤੁਹਾਡੀਆਂ ਅਸਲੀ ਬਹੀਆਂ ਸੁਰੱਖਿਅਤ ਰਹਿੰਦੀਆਂ ਹਨ। ਵਾਪਸ ਆਉਣ ਲਈ ਉੱਪਰ ਨਾਰੰਗੀ ਪੱਟੀ ਦਬਾਓ।'))}</div>`; }
 function practiceCard(){
   return `<div class="card" style="border-left:4px solid #7c3aed;margin-bottom:14px;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><div><b>🧪 ${esc(stT('Practice mode','अभ्यास मोड','ਅਭਿਆਸ ਮੋਡ'))}</b><div class="hint">${esc(stT('Try a full meeting on sample data. Nothing is saved.','नमूना डेटा पर पूरी बैठक आज़माएँ। कुछ भी सेव नहीं होता।','ਨਮੂਨਾ ਡੇਟਾ ਤੇ ਪੂਰੀ ਮੀਟਿੰਗ ਅਜ਼ਮਾਓ। ਕੁਝ ਵੀ ਸੇਵ ਨਹੀਂ ਹੁੰਦਾ।'))}</div></div><button class="btn" style="background:#7c3aed" onclick="practiceStart()">${esc(stT('Start practice','अभ्यास शुरू करें','ਅਭਿਆਸ ਸ਼ੁਰੂ ਕਰੋ'))}</button></div>`;
 }
