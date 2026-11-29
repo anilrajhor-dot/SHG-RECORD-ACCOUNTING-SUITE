@@ -216,6 +216,18 @@ footer.byline{font-size:11px;color:var(--muted);text-align:center;padding:18px 0
      a blank leading second page. */
   body.modal-open #app,body.modal-open #aiFab{display:none !important;}
 }
+
+.read-fab{position:fixed;left:14px;bottom:18px;width:54px;height:54px;border-radius:50%;border:0;background:#c2410c;color:#fff;font-size:24px;box-shadow:0 4px 14px rgba(0,0,0,.3);z-index:60;cursor:pointer}
+.easy-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:12px;margin:12px 0}
+@media(min-width:760px){.easy-grid{grid-template-columns:repeat(4,1fr)}}
+.easy-tile{border:0;border-radius:16px;padding:18px 10px;color:#fff;text-align:center;cursor:pointer;box-shadow:0 3px 10px rgba(0,0,0,.18);display:flex;flex-direction:column;align-items:center;gap:6px;min-height:128px;justify-content:center;font-family:inherit}
+.easy-tile .ic{font-size:44px;line-height:1}.easy-tile .lb{font-size:20px;font-weight:700;line-height:1.2}.easy-tile .sb{font-size:13px;opacity:.9}
+.easy-sum{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}
+.easy-sum div{background:#fff;border-radius:12px;padding:12px;box-shadow:0 1px 4px rgba(0,0,0,.1)}.easy-sum b{display:block;font-size:22px}.easy-sum span{font-size:14px;color:#475569}
+body.easy .btn{padding:13px 18px;font-size:17px}body.easy input,body.easy select,body.easy textarea{font-size:17px;padding:11px}body.easy label{font-size:16px;font-weight:600}body.easy .fhint{font-size:14px}
+#navlist li.easyfoot a{background:#fff2;margin-top:8px}
+body.easy #topStats{display:none}body.easy #content{padding-bottom:100px}
+@media print{.read-fab{display:none}}
 </style>
 </head>
 <body>
@@ -237,6 +249,7 @@ footer.byline{font-size:11px;color:var(--muted);text-align:center;padding:18px 0
     <footer class="byline">Developed by Anil Sharma, Former General Manager, Central Bank of India.</footer>
   </div>
 </div>
+<button id="readFab" class="read-fab no-print" onclick="readScreenAloud()" title="Read this screen aloud">🔊</button>
 <button id="aiFab" class="ai-fab no-print" onclick="openAiQuickAsk()" title="Ask AI">💬</button>
 <div id="modalRoot"></div>
 
@@ -279,7 +292,7 @@ const ROLES = ['SHG Admin','Bookkeeper','President/Secretary','Vitta Sakhi/Bank 
    badges — are translated. Member names, narrations, and other data the user types
    in are never touched, so nothing entered in the app gets silently rewritten. */
 const TRANSLATIONS = {
-  'Video Tutorials':'वीडियो ट्यूटोरियल','Bank Loan to SHG':'समूह को बैंक ऋण','Corpus':'कॉर्पस (कोष)',
+  'Video Tutorials':'वीडियो ट्यूटोरियल','Daily Entries Upload':'दैनिक प्रविष्टि अपलोड','Bank Loan to SHG':'समूह को बैंक ऋण','Corpus':'कॉर्पस (कोष)',
   // Nav groups
   'Overview':'अवलोकन','Field Operations':'फील्ड कार्य','Accounting':'लेखांकन',
   'Quality & Compliance':'गुणवत्ता एवं अनुपालन','Records':'अभिलेख','System':'सिस्टम',
@@ -1163,6 +1176,7 @@ const NAV = [
   {id:'statementextract', label:'Statement Extract', icon:'📑'},
   {grp:'System'},
   {id:'bulkimport', label:'Bulk Data Import', icon:'📥'},
+  {id:'dailyimport', label:'Daily Entries Upload', icon:'📤'},
   {id:'backup', label:'Backup & Restore', icon:'⇅'},
   {id:'settings', label:'Settings', icon:'⚙'},
   {id:'help', label:'Help & Training', icon:'?'},
@@ -1182,6 +1196,7 @@ function hasLegacyUPIData(){
 }
 function buildNav(){
   const ul = document.getElementById('navlist');
+  if(isEasy()){ ul.innerHTML = easyNavHTML(); return; }
   const showUpiBook = hasLegacyUPIData();
   ul.innerHTML = NAV.filter(n=>n.id!=='upibook' || showUpiBook).map(n=>{
     if(n.grp) return `<li class="grp">${esc(n.grp)}</li>`;
@@ -1195,6 +1210,7 @@ function closeSidebar(){ document.getElementById('sidebar').classList.remove('op
 
 function render(){
   integrityGuard();
+  applyEasyLook();
   buildNav();
   document.getElementById('topShgName').textContent = DB.profile.name || 'Unnamed SHG';
   document.getElementById('topStats').innerHTML =
@@ -1211,7 +1227,7 @@ function render(){
       ledger: viewLedger, trialbalance: viewTrialBalance, statements: viewStatements,
       reconciliation: viewReconciliation, dataquality: viewDataQuality, healthcheck: viewHealthCheck, grading: viewGrading,
       lokos: viewLokos, mcp: viewMCP, bankapp: viewBankLoanApplication, bankloan: viewBankLoanToSHG, closing: viewMonthClosing, audit: viewAudit, reports: viewReports, registers: viewRegisters, memberstatement: viewMemberStatement, monthlystatements: viewMonthlyStatements, consolidatedstatement: viewConsolidatedStatement, statementextract: viewStatementExtract,
-      bulkimport: viewBulkImport,
+      bulkimport: viewBulkImport, dailyimport: viewDailyEntries,
       backup: viewBackup, settings: viewSettings, help: viewHelp, helpai: viewHelpAI, tutorials: viewTutorials,
       aimanager: viewAIManager, aiask: viewAIAsk, aidaily: viewAIDailyReview, aidq: viewAIDataQuality,
       airecovery: viewAILoanRecovery, aimonthend: viewAIMonthEnd, aigrading: viewAIGrading,
@@ -1284,7 +1300,7 @@ function openModal(html, persistent){
 }
 
 /* ---------------- Language (English / Hindi) ---------------- */
-const TRANSLATIONS_PA = {"Bank Loan to SHG":"ਸਮੂਹ ਨੂੰ ਬੈਂਕ ਕਰਜ਼ਾ","Corpus":"ਕਾਰਪਸ (ਕੋਸ਼)","AI SHG Manager":"ਏ.ਆਈ. ਸਮੂਹ ਪ੍ਰਬੰਧਕ","Overview": "ਸੰਖੇਪ ਜਾਣਕਾਰੀ", "Field Operations": "ਖੇਤਰੀ ਕੰਮ", "Accounting": "ਲੇਖਾ-ਜੋਖਾ", "Quality & Compliance": "ਗੁਣਵੱਤਾ ਤੇ ਪਾਲਣਾ", "Records": "ਰਿਕਾਰਡ", "System": "ਸਿਸਟਮ", "Statements": "ਵਿਵਰਣ", "Monthly Member Statements": "ਮਾਸਿਕ ਮੈਂਬਰ ਵਿਵਰਣ", "Consolidated Monthly Statement": "ਇਕੱਠਾ ਮਾਸਿਕ ਵਿਵਰਣ", "Month-wise Savings & Loan Statement – Printable SHG Record": "ਮਹੀਨੇ-ਵਾਰ ਬੱਚਤ ਤੇ ਕਰਜ਼ਾ ਵਿਵਰਣ – ਛਾਪਣਯੋਗ ਸਮੂਹ ਰਿਕਾਰਡ", "Generate Monthly Statements": "ਮਾਸਿਕ ਵਿਵਰਣ ਤਿਆਰ ਕਰੋ", "Print All Members – Monthly Statements": "ਸਾਰੇ ਮੈਂਬਰਾਂ ਦੇ ਮਾਸਿਕ ਵਿਵਰਣ ਛਾਪੋ", "View Statement": "ਵਿਵਰਣ ਵੇਖੋ", "Print Statement": "ਵਿਵਰਣ ਛਾਪੋ", "Statement History": "ਵਿਵਰਣ ਦਾ ਇਤਿਹਾਸ", "Financial Year": "ਵਿੱਤੀ ਸਾਲ", "Month": "ਮਹੀਨਾ", "From Date": "ਸ਼ੁਰੂ ਦੀ ਮਿਤੀ", "To Date": "ਅੰਤਿਮ ਮਿਤੀ", "View Consolidated": "ਇਕੱਠਾ ਵਿਵਰਣ ਵੇਖੋ", "Print Consolidated": "ਇਕੱਠਾ ਵਿਵਰਣ ਛਾਪੋ", "Mark This Month as Sent": "ਇਸ ਮਹੀਨੇ ਨੂੰ ਭੇਜਿਆ ਹੋਇਆ ਦਰਜ ਕਰੋ", "Open / Regenerate": "ਖੋਲ੍ਹੋ / ਦੁਬਾਰਾ ਤਿਆਰ ਕਰੋ", "Opening Savings": "ਸ਼ੁਰੂਆਤੀ ਬੱਚਤ", "Closing Savings": "ਅੰਤਿਮ ਬੱਚਤ", "Loan O/S (closing)": "ਕਰਜ਼ਾ ਬਕਾਇਆ (ਅੰਤਿਮ)", "Overdue (closing)": "ਬਕਾਇਆ ਕਿਸ਼ਤਾਂ (ਅੰਤਿਮ)", "Statement": "ਵਿਵਰਣ", "Dashboard": "ਡੈਸ਼ਬੋਰਡ", "SHG Profile": "ਸਮੂਹ ਦਾ ਪ੍ਰੋਫਾਈਲ", "Members": "ਮੈਂਬਰ", "Meetings": "ਮੀਟਿੰਗਾਂ", "Savings": "ਬੱਚਤ", "Loans": "ਕਰਜ਼ੇ", "CIF": "ਸੀ.ਆਈ.ਐਫ਼.", "Transactions / Vouchers": "ਲੈਣ-ਦੇਣ / ਵਾਊਚਰ", "Cash Book": "ਨਕਦ ਵਹੀ", "Bank Book": "ਬੈਂਕ ਵਹੀ", "General Ledger": "ਆਮ ਖਾਤਾ ਵਹੀ", "Trial Balance": "ਤਲਪਟ (ਟ੍ਰਾਇਲ ਬੈਲੈਂਸ)", "Financial Statements": "ਵਿੱਤੀ ਵਿਵਰਣ", "Bank Reconciliation": "ਬੈਂਕ ਮਿਲਾਨ", "Data Quality Check": "ਡੇਟਾ ਗੁਣਵੱਤਾ ਜਾਂਚ", "Health Check": "ਸਿਹਤ ਜਾਂਚ", "SHG Grading": "ਸਮੂਹ ਗ੍ਰੇਡਿੰਗ", "LokOS Data Readiness & Export": "ਲੋਕਓਐਸ ਡੇਟਾ ਤਿਆਰੀ ਤੇ ਨਿਰਯਾਤ", "Audit Trail": "ਆਡਿਟ ਟ੍ਰੇਲ", "Reports": "ਰਿਪੋਰਟਾਂ", "Member Statement": "ਮੈਂਬਰ ਵਿਵਰਣ", "Backup & Restore": "ਬੈਕਅੱਪ ਤੇ ਬਹਾਲੀ", "Settings": "ਸੈਟਿੰਗਾਂ", "Help & Training": "ਸਹਾਇਤਾ ਤੇ ਸਿਖਲਾਈ", "Help Assistant": "ਸਹਾਇਕ", "Member Register": "ਮੈਂਬਰ ਰਜਿਸਟਰ", "SHG Meetings": "ਸਮੂਹ ਮੀਟਿੰਗਾਂ", "Savings Register": "ਬੱਚਤ ਰਜਿਸਟਰ", "Member Loans": "ਮੈਂਬਰ ਕਰਜ਼ੇ", "CIF Management": "ਸੀ.ਆਈ.ਐਫ਼. ਪ੍ਰਬੰਧ", "About This Application": "ਇਸ ਐਪ ਬਾਰੇ", "Get Started": "ਸ਼ੁਰੂ ਕਰੋ", "Recent Transactions": "ਤਾਜ਼ਾ ਲੈਣ-ਦੇਣ", "New Journal Voucher": "ਨਵਾਂ ਜਰਨਲ ਵਾਊਚਰ", "New Loan": "ਨਵਾਂ ਕਰਜ਼ਾ", "Record CIF Received": "ਸੀ.ਆਈ.ਐਫ਼. ਪ੍ਰਾਪਤੀ ਦਰਜ ਕਰੋ", "Bank Accounts": "ਬੈਂਕ ਖਾਤੇ", "Add Bank Account": "ਬੈਂਕ ਖਾਤਾ ਜੋੜੋ", "Opening Balances": "ਸ਼ੁਰੂਆਤੀ ਬਕਾਏ", "Expense Categories": "ਖਰਚ ਦੀਆਂ ਸ਼੍ਰੇਣੀਆਂ", "Monthly / Annual Closing": "ਮਾਸਿਕ / ਸਾਲਾਨਾ ਬੰਦ", "Grading Framework Version": "ਗ੍ਰੇਡਿੰਗ ਢਾਂਚੇ ਦਾ ਸੰਸਕਰਣ", "Current User": "ਮੌਜੂਦਾ ਵਰਤੋਂਕਾਰ", "Reset Application": "ਐਪ ਰੀਸੈੱਟ ਕਰੋ", "Restore from Backup": "ਬੈਕਅੱਪ ਤੋਂ ਬਹਾਲ ਕਰੋ", "Export Full Backup": "ਪੂਰਾ ਬੈਕਅੱਪ ਕੱਢੋ", "Backup Status": "ਬੈਕਅੱਪ ਦੀ ਸਥਿਤੀ", "Demo Data": "ਡੈਮੋ ਡੇਟਾ", "Device & Browser": "ਡਿਵਾਈਸ ਤੇ ਬ੍ਰਾਊਜ਼ਰ", "Data Quality Detail": "ਡੇਟਾ ਗੁਣਵੱਤਾ ਵੇਰਵਾ", "Data Quality Snapshot": "ਡੇਟਾ ਗੁਣਵੱਤਾ ਝਲਕ", "Sample Demo Data": "ਨਮੂਨਾ ਡੈਮੋ ਡੇਟਾ", "Conduct Meeting": "ਮੀਟਿੰਗ ਕਰੋ", "Record a Standalone Savings / Withdrawal Entry": "ਵੱਖਰੀ ਬੱਚਤ / ਨਿਕਾਸੀ ਐਂਟਰੀ ਦਰਜ ਕਰੋ", "Reconciliation vs Local Accounting Records": "ਸਥਾਨਕ ਲੇਖਾ ਰਿਕਾਰਡ ਨਾਲ ਮਿਲਾਨ", "Income & Expenditure Account": "ਆਮਦਨ ਤੇ ਖਰਚ ਖਾਤਾ", "Monthly Grading History": "ਮਹੀਨੇ-ਵਾਰ ਗ੍ਰੇਡਿੰਗ ਇਤਿਹਾਸ", "Try asking about…": "ਇਹ ਪੁੱਛ ਕੇ ਵੇਖੋ…", "Conversation": "ਗੱਲਬਾਤ", "Save": "ਸੰਭਾਲੋ", "Add": "ਜੋੜੋ", "Edit": "ਸੋਧੋ", "Cancel": "ਰੱਦ ਕਰੋ", "Remove": "ਹਟਾਓ", "Reverse": "ਉਲਟਾਓ", "Reopen": "ਮੁੜ ਖੋਲ੍ਹੋ", "Reconcile": "ਮਿਲਾਨ ਕਰੋ", "Ask": "ਪੁੱਛੋ", "Save Profile": "ਪ੍ਰੋਫਾਈਲ ਸੰਭਾਲੋ", "Save Member": "ਮੈਂਬਰ ਸੰਭਾਲੋ", "Post Meeting": "ਮੀਟਿੰਗ ਪੋਸਟ ਕਰੋ", "Post Voucher": "ਵਾਊਚਰ ਪੋਸਟ ਕਰੋ", "Post Entry": "ਐਂਟਰੀ ਪੋਸਟ ਕਰੋ", "Post CIF Receipt": "ਸੀ.ਆਈ.ਐਫ਼. ਪ੍ਰਾਪਤੀ ਪੋਸਟ ਕਰੋ", "Disburse Loan": "ਕਰਜ਼ਾ ਵੰਡੋ", "Mark Closed": "ਬੰਦ ਦਰਜ ਕਰੋ", "Close Period": "ਮਿਆਦ ਬੰਦ ਕਰੋ", "Set Up SHG Profile": "ਸਮੂਹ ਪ੍ਰੋਫਾਈਲ ਬਣਾਓ", "Add Members": "ਮੈਂਬਰ ਜੋੜੋ", "Load Sample Demo Data": "ਨਮੂਨਾ ਡੈਮੋ ਡੇਟਾ ਲੋਡ ਕਰੋ", "Clear Demo Data": "ਡੈਮੋ ਡੇਟਾ ਹਟਾਓ", "Take Backup Now": "ਹੁਣੇ ਬੈਕਅੱਪ ਲਓ", "Download Backup (.json)": "ਬੈਕਅੱਪ ਡਾਊਨਲੋਡ ਕਰੋ (.json)", "Restore from File": "ਫ਼ਾਈਲ ਤੋਂ ਬਹਾਲ ਕਰੋ", "Erase All Data": "ਸਾਰਾ ਡੇਟਾ ਮਿਟਾਓ", "Export Members CSV": "ਮੈਂਬਰਾਂ ਦੀ CSV ਕੱਢੋ", "Export Savings CSV": "ਬੱਚਤ ਦੀ CSV ਕੱਢੋ", "Export Loans CSV": "ਕਰਜ਼ਿਆਂ ਦੀ CSV ਕੱਢੋ", "Export Transactions CSV": "ਲੈਣ-ਦੇਣ ਦੀ CSV ਕੱਢੋ", "Date": "ਮਿਤੀ", "Amount ₹": "ਰਕਮ ₹", "Amount ₹ *": "ਰਕਮ ₹ *", "Name": "ਨਾਮ", "Name *": "ਨਾਮ *", "Member": "ਮੈਂਬਰ", "Member (optional)": "ਮੈਂਬਰ (ਚੋਣਵਾਂ)", "Member *": "ਮੈਂਬਰ *", "Mobile": "ਮੋਬਾਈਲ", "Village": "ਪਿੰਡ", "Status": "ਸਥਿਤੀ", "Narration": "ਵੇਰਵਾ", "Type": "ਕਿਸਮ", "Purpose": "ਮਕਸਦ", "Occupation": "ਕਿੱਤਾ", "Nominee": "ਨਾਮਜ਼ਦ", "President": "ਪ੍ਰਧਾਨ", "Secretary": "ਸਕੱਤਰ", "Treasurer / Bookkeeper": "ਖ਼ਜ਼ਾਨਚੀ / ਹਿਸਾਬ-ਕਿਤਾਬ ਰੱਖਣ ਵਾਲਾ", "Contact Details": "ਸੰਪਰਕ ਵੇਰਵਾ", "State": "ਰਾਜ", "District": "ਜ਼ਿਲ੍ਹਾ", "Block": "ਬਲਾਕ", "Gram Panchayat": "ਗ੍ਰਾਮ ਪੰਚਾਇਤ", "VO / CLF": "ਗ੍ਰਾਮ ਸੰਗਠਨ / ਕਲੱਸਟਰ ਫੈਡਰੇਸ਼ਨ", "Formation Date": "ਸਥਾਪਨਾ ਦੀ ਮਿਤੀ", "Meeting Day": "ਮੀਟਿੰਗ ਦਾ ਦਿਨ", "Meeting Frequency": "ਮੀਟਿੰਗ ਦੀ ਗਿਣਤੀ", "SHG ID": "ਸਮੂਹ ਆਈ.ਡੀ.", "SHG Name *": "ਸਮੂਹ ਦਾ ਨਾਮ *", "Financial Year Start (MM-DD)": "ਵਿੱਤੀ ਸਾਲ ਦੀ ਸ਼ੁਰੂਆਤ (ਮਹੀਨਾ-ਦਿਨ)", "Bank Name": "ਬੈਂਕ ਦਾ ਨਾਮ", "Branch": "ਸ਼ਾਖਾ", "Account Number": "ਖਾਤਾ ਨੰਬਰ", "IFSC": "ਆਈ.ਐਫ਼.ਐਸ.ਸੀ.", "Date of Joining": "ਸ਼ਾਮਲ ਹੋਣ ਦੀ ਮਿਤੀ", "Bank Account No.": "ਬੈਂਕ ਖਾਤਾ ਨੰ.", "Meeting Date *": "ਮੀਟਿੰਗ ਦੀ ਮਿਤੀ *", "Collect In": "ਇਸ ਵਿੱਚ ਇਕੱਠਾ ਕਰੋ", "Cash / Bank": "ਨਕਦ / ਬੈਂਕ", "Cash / Bank Out": "ਨਕਦ / ਬੈਂਕ ਤੋਂ ਅਦਾਇਗੀ", "Category": "ਸ਼੍ਰੇਣੀ", "Sanction Date": "ਮਨਜ਼ੂਰੀ ਦੀ ਮਿਤੀ", "Disbursement Date": "ਵੰਡ ਦੀ ਮਿਤੀ", "Principal ₹": "ਮੂਲ ਰਕਮ ₹", "Principal ₹ *": "ਮੂਲ ਰਕਮ ₹ *", "Interest Rate % p.a.": "ਵਿਆਜ ਦਰ % ਸਾਲਾਨਾ", "Instalments": "ਕਿਸ਼ਤਾਂ", "Source": "ਸਰੋਤ", "Received Into": "ਇਸ ਵਿੱਚ ਪ੍ਰਾਪਤ", "Repayment Period (months)": "ਮੁੜ-ਅਦਾਇਗੀ ਦੀ ਮਿਆਦ (ਮਹੀਨੇ)", "Debit Account *": "ਡੈਬਿਟ ਖਾਤਾ *", "Credit Account *": "ਕ੍ਰੈਡਿਟ ਖਾਤਾ *", "Select Account": "ਖਾਤਾ ਚੁਣੋ", "Select Member": "ਮੈਂਬਰ ਚੁਣੋ", "Role": "ਭੂਮਿਕਾ", "Version Label": "ਸੰਸਕਰਣ ਲੇਬਲ", "Opening Cash ₹": "ਸ਼ੁਰੂਆਤੀ ਨਕਦ ₹", "Opening Bank ₹": "ਸ਼ੁਰੂਆਤੀ ਬੈਂਕ ₹", "As on Date": "ਇਸ ਮਿਤੀ ਤੱਕ", "Close Month": "ਮਹੀਨਾ ਬੰਦ ਕਰੋ", "Reopen Month": "ਮਹੀਨਾ ਮੁੜ ਖੋਲ੍ਹੋ", "Bank Statement Balance ₹": "ਬੈਂਕ ਸਟੇਟਮੈਂਟ ਦਾ ਬਕਾਇਆ ₹", "Unpresented Cheques (−) ₹": "ਅਣ-ਭੁਗਤਾਨੇ ਚੈੱਕ (−) ₹", "Deposits in Transit (+) ₹": "ਰਸਤੇ ਵਿੱਚ ਜਮ੍ਹਾਂ (+) ₹", "Bank Charges Not Recorded (−) ₹": "ਦਰਜ ਨਾ ਹੋਏ ਬੈਂਕ ਖਰਚੇ (−) ₹", "Interest Credited Not Recorded (+) ₹": "ਦਰਜ ਨਾ ਹੋਇਆ ਜਮ੍ਹਾਂ ਹੋਇਆ ਵਿਆਜ (+) ₹", "Ask a question about using this app": "ਇਸ ਐਪ ਦੀ ਵਰਤੋਂ ਬਾਰੇ ਸਵਾਲ ਪੁੱਛੋ", "Account Head": "ਖਾਤਾ ਸਿਰਲੇਖ", "Account No.": "ਖਾਤਾ ਨੰ.", "Action": "ਕਾਰਵਾਈ", "Amount": "ਰਕਮ", "Attendance": "ਹਾਜ਼ਰੀ", "Balance": "ਬਕਾਇਆ", "Bank": "ਬੈਂਕ", "Check": "ਜਾਂਚ", "Closing Balance": "ਅੰਤਿਮ ਬਕਾਇਆ", "Credit": "ਕ੍ਰੈਡਿਟ", "Debit": "ਡੈਬਿਟ", "Details": "ਵੇਰਵੇ", "Expenses": "ਖਰਚੇ", "Father/Husband": "ਪਿਤਾ/ਪਤੀ", "Framework Version": "ਢਾਂਚੇ ਦਾ ਸੰਸਕਰਣ", "Grade": "ਗ੍ਰੇਡ", "Head": "ਸਿਰਲੇਖ", "ID": "ਆਈ.ਡੀ.", "Item": "ਮੱਦ", "Loan ID": "ਕਰਜ਼ਾ ਆਈ.ਡੀ.", "Loan O/S": "ਕਰਜ਼ਾ ਬਕਾਇਆ", "New Loans": "ਨਵੇਂ ਕਰਜ਼ੇ", "Next Due": "ਅਗਲੀ ਕਿਸ਼ਤ", "O/S Principal": "ਬਕਾਇਆ ਮੂਲ ਰਕਮ", "Particulars": "ਵੇਰਵਾ", "Payments (Cr)": "ਅਦਾਇਗੀਆਂ (ਕ੍ਰੈਡਿਟ)", "Period (months)": "ਮਿਆਦ (ਮਹੀਨੇ)", "Principal": "ਮੂਲ ਰਕਮ", "Rate %": "ਦਰ %", "Receipts (Dr)": "ਪ੍ਰਾਪਤੀਆਂ (ਡੈਬਿਟ)", "Repayment": "ਮੁੜ-ਅਦਾਇਗੀ", "Result": "ਨਤੀਜਾ", "SHG Accounting Records": "ਸਮੂਹ ਦੇ ਲੇਖਾ ਰਿਕਾਰਡ", "Savings Bal.": "ਬੱਚਤ ਬਕਾਇਆ", "Score": "ਅੰਕ", "Total Saved": "ਕੁੱਲ ਬੱਚਤ", "User": "ਵਰਤੋਂਕਾਰ", "Voucher": "ਵਾਊਚਰ", "When": "ਕਦੋਂ", "Withdrawn": "ਨਿਕਾਸੀ", "Active": "ਚਾਲੂ", "Inactive": "ਗ਼ੈਰ-ਸਰਗਰਮ", "Exited": "ਬਾਹਰ ਹੋਇਆ", "Closed": "ਬੰਦ", "Overdue": "ਮਿਆਦ ਲੰਘੀ", "Posted": "ਪੋਸਟ ਹੋਇਆ", "Reversed": "ਉਲਟਾਇਆ ਗਿਆ", "Reversal": "ਉਲਟਾਅ", "Ready": "ਤਿਆਰ", "Error": "ਗ਼ਲਤੀ", "Attention Required": "ਧਿਆਨ ਦੀ ਲੋੜ", "Healthy": "ਠੀਕ", "Needs Attention": "ਧਿਆਨ ਦੀ ਲੋੜ ਹੈ", "Attention Recommended": "ਧਿਆਨ ਦੇਣ ਦੀ ਸਿਫ਼ਾਰਸ਼", "Never": "ਕਦੇ ਨਹੀਂ", "Yes": "ਹਾਂ", "No": "ਨਹੀਂ", "Online": "ਆਨਲਾਈਨ", "Weekly": "ਹਫ਼ਤਾਵਾਰੀ", "Fortnightly": "ਪੰਦਰਵਾੜਾ", "Monthly": "ਮਹੀਨਾਵਾਰ", "Monday": "ਸੋਮਵਾਰ", "Tuesday": "ਮੰਗਲਵਾਰ", "Wednesday": "ਬੁੱਧਵਾਰ", "Thursday": "ਵੀਰਵਾਰ", "Friday": "ਸ਼ੁੱਕਰਵਾਰ", "Saturday": "ਸ਼ਨੀਵਾਰ", "Sunday": "ਐਤਵਾਰ", "Cash": "ਨਕਦ", "Unnamed SHG": "ਬਿਨਾਂ ਨਾਮ ਦਾ ਸਮੂਹ", "Deposit to Bank": "ਬੈਂਕ ਵਿੱਚ ਜਮ੍ਹਾਂ", "Due Now": "ਹੁਣ ਦੇਣਯੋਗ", "Row Total": "ਕਤਾਰ ਦਾ ਕੁੱਲ", "Present": "ਹਾਜ਼ਰ", "Total Savings": "ਕੁੱਲ ਬੱਚਤ", "Total Principal + Interest": "ਕੁੱਲ ਮੂਲ + ਵਿਆਜ", "Total Fines": "ਕੁੱਲ ਜੁਰਮਾਨੇ", "Total Received": "ਕੁੱਲ ਪ੍ਰਾਪਤ", "Principal Due": "ਦੇਣਯੋਗ ਮੂਲ ਰਕਮ", "Interest Due": "ਦੇਣਯੋਗ ਵਿਆਜ", "Arrears": "ਬਕਾਇਆ ਰਕਮ", "Total Due": "ਕੁੱਲ ਦੇਣਯੋਗ", "Use in Grid": "ਗ੍ਰਿੱਡ ਵਿੱਚ ਵਰਤੋ", "Post Deposit": "ਜਮ੍ਹਾਂ ਪੋਸਟ ਕਰੋ", "Bank Account": "ਬੈਂਕ ਖਾਤਾ", "Deposit / Reference No.": "ਜਮ੍ਹਾਂ / ਹਵਾਲਾ ਨੰ.", "Remarks": "ਟਿੱਪਣੀਆਂ", "Deposit Date": "ਜਮ੍ਹਾਂ ਦੀ ਮਿਤੀ", "Confirm & Close": "ਪੁਸ਼ਟੀ ਕਰੋ ਤੇ ਬੰਦ ਕਰੋ", "Run Closing Checklist": "ਬੰਦ ਕਰਨ ਦੀ ਜਾਂਚ ਚਲਾਓ", "Meeting Summary": "ਮੀਟਿੰਗ ਦਾ ਸਾਰ", "Back to Edit": "ਸੋਧ ਤੇ ਵਾਪਸ ਜਾਓ", "Review & Post Meeting": "ਮੀਟਿੰਗ ਦੀ ਸਮੀਖਿਆ ਕਰੋ ਤੇ ਪੋਸਟ ਕਰੋ", "Deposit Meeting Collection into Bank (optional)": "ਮੀਟਿੰਗ ਦੀ ਉਗਰਾਹੀ ਬੈਂਕ ਵਿੱਚ ਜਮ੍ਹਾਂ ਕਰੋ (ਚੋਣਵਾਂ)", "New Loans Disbursed": "ਵੰਡੇ ਗਏ ਨਵੇਂ ਕਰਜ਼ੇ", "Cash Collection": "ਨਕਦ ਉਗਰਾਹੀ", "Bank Collection": "ਬੈਂਕ ਉਗਰਾਹੀ", "Proposed Bank Deposit": "ਪ੍ਰਸਤਾਵਿਤ ਬੈਂਕ ਜਮ੍ਹਾਂ", "Net Cash Remaining": "ਬਾਕੀ ਸ਼ੁੱਧ ਨਕਦ", "Members Present": "ਹਾਜ਼ਰ ਮੈਂਬਰ", "Total Collection": "ਕੁੱਲ ਉਗਰਾਹੀ", "Net Collection (after new loans & expenses)": "ਸ਼ੁੱਧ ਉਗਰਾਹੀ (ਨਵੇਂ ਕਰਜ਼ਿਆਂ ਤੇ ਖਰਚਿਆਂ ਤੋਂ ਬਾਅਦ)", "Principal Paid": "ਅਦਾ ਕੀਤੀ ਮੂਲ ਰਕਮ", "Interest Paid": "ਅਦਾ ਕੀਤਾ ਵਿਆਜ", "Balance Due": "ਬਕਾਇਆ ਰਕਮ", "Eligible for Closure": "ਬੰਦ ਕਰਨ ਯੋਗ", "Total Principal": "ਕੁੱਲ ਮੂਲ ਰਕਮ", "Total Interest": "ਕੁੱਲ ਵਿਆਜ", "Members with Repayment Due": "ਅਦਾਇਗੀ ਵਾਲੇ ਮੈਂਬਰ", "New Loan Disbursed at this Meeting (optional)": "ਇਸ ਮੀਟਿੰਗ ਵਿੱਚ ਵੰਡਿਆ ਨਵਾਂ ਕਰਜ਼ਾ (ਚੋਣਵਾਂ)", "Meeting Expenses (optional)": "ਮੀਟਿੰਗ ਦੇ ਖਰਚੇ (ਚੋਣਵੇਂ)", "Share": "ਸਾਂਝਾ ਕਰੋ", "Bank Linkage": "ਬੈਂਕ ਲਿੰਕੇਜ", "Bank Loan Application (CCL / Term Loan)": "ਬੈਂਕ ਕਰਜ਼ਾ ਅਰਜ਼ੀ (ਸੀ.ਸੀ.ਐਲ. / ਮਿਆਦੀ ਕਰਜ਼ਾ)", "Current Corpus": "ਮੌਜੂਦਾ ਕੋਸ਼", "Total Corpus": "ਕੁੱਲ ਕੋਸ਼", "Notes to Accounts": "ਖਾਤਿਆਂ ਦੇ ਨੋਟ", "Dose-wise Eligibility (Configurable)": "ਡੋਜ਼-ਵਾਰ ਯੋਗਤਾ (ਸੰਰਚਨਾਯੋਗ)", "Draft Application": "ਅਰਜ਼ੀ ਦਾ ਖਰੜਾ", "Facility Type": "ਸਹੂਲਤ ਦੀ ਕਿਸਮ", "Dose / Cycle": "ਡੋਜ਼ / ਚੱਕਰ", "Amount Applied For": "ਮੰਗੀ ਗਈ ਰਕਮ", "Purpose / Micro Credit Plan Summary": "ਮਕਸਦ / ਸੂਖਮ ਕਰਜ਼ਾ ਯੋਜਨਾ ਦਾ ਸਾਰ", "Generate Draft Application": "ਅਰਜ਼ੀ ਦਾ ਖਰੜਾ ਬਣਾਓ", "Draft Letter": "ਖਰੜਾ ਪੱਤਰ", "Application Date": "ਅਰਜ਼ੀ ਦੀ ਮਿਤੀ", "Proposed Repayment Period (months, for Term Loan)": "ਪ੍ਰਸਤਾਵਿਤ ਮੁੜ-ਅਦਾਇਗੀ ਮਿਆਦ (ਮਹੀਨੇ, ਮਿਆਦੀ ਕਰਜ਼ੇ ਲਈ)", "Download (.txt)": "ਡਾਊਨਲੋਡ ਕਰੋ (.txt)", "Members Savings": "ਮੈਂਬਰਾਂ ਦੀ ਬੱਚਤ", "Members Loan": "ਮੈਂਬਰਾਂ ਦਾ ਕਰਜ਼ਾ", "Members Savings Register": "ਮੈਂਬਰਾਂ ਦਾ ਬੱਚਤ ਰਜਿਸਟਰ", "Members Loan Register": "ਮੈਂਬਰਾਂ ਦਾ ਕਰਜ਼ਾ ਰਜਿਸਟਰ", "UPI Account": "ਯੂ.ਪੀ.ਆਈ. ਖਾਤਾ", "UPI Balance": "ਯੂ.ਪੀ.ਆਈ. ਬਕਾਇਆ", "UPI Book": "ਯੂ.ਪੀ.ਆਈ. ਵਹੀ", "Cash / Bank / UPI": "ਨਕਦ / ਬੈਂਕ / ਯੂ.ਪੀ.ਆਈ.", "Transfer Between Cash / Bank / UPI": "ਨਕਦ / ਬੈਂਕ / ਯੂ.ਪੀ.ਆਈ. ਵਿਚਕਾਰ ਤਬਾਦਲਾ", "Transfer Funds": "ਰਕਮ ਤਬਦੀਲ ਕਰੋ", "Post Transfer": "ਤਬਾਦਲਾ ਪੋਸਟ ਕਰੋ", "Revolving Fund (RF)": "ਘੁੰਮਦਾ ਫੰਡ (ਆਰ.ਐਫ਼.)", "Record RF Received": "ਆਰ.ਐਫ਼. ਪ੍ਰਾਪਤੀ ਦਰਜ ਕਰੋ", "Post RF Receipt": "ਆਰ.ਐਫ਼. ਪ੍ਰਾਪਤੀ ਪੋਸਟ ਕਰੋ", "Bank Loan to SHG (TL / CC)": "ਸਮੂਹ ਨੂੰ ਬੈਂਕ ਕਰਜ਼ਾ (ਟੀ.ਐਲ. / ਸੀ.ਸੀ.)", "Record Sanction": "ਮਨਜ਼ੂਰੀ ਦਰਜ ਕਰੋ", "Sanctioned Amount": "ਮਨਜ਼ੂਰ ਰਕਮ", "Save Sanction": "ਮਨਜ਼ੂਰੀ ਸੰਭਾਲੋ", "Drawal": "ਨਿਕਾਸੀ", "Repay": "ਮੁੜ-ਅਦਾ ਕਰੋ", "Record Drawal / Utilisation": "ਨਿਕਾਸੀ / ਵਰਤੋਂ ਦਰਜ ਕਰੋ", "Post Drawal": "ਨਿਕਾਸੀ ਪੋਸਟ ਕਰੋ", "Record Repayment": "ਮੁੜ-ਅਦਾਇਗੀ ਦਰਜ ਕਰੋ", "Post Repayment": "ਮੁੜ-ਅਦਾਇਗੀ ਪੋਸਟ ਕਰੋ", "Transaction Nature": "ਲੈਣ-ਦੇਣ ਦੀ ਕਿਸਮ", "Expense / Purchase of Asset": "ਖਰਚਾ / ਜਾਇਦਾਦ ਦੀ ਖ਼ਰੀਦ", "Other Income Received": "ਹੋਰ ਆਮਦਨ ਪ੍ਰਾਪਤ", "Fund Transfer (Cash/Bank/UPI)": "ਰਕਮ ਤਬਾਦਲਾ (ਨਕਦ/ਬੈਂਕ/ਯੂ.ਪੀ.ਆਈ.)", "Other / Advanced (any account)": "ਹੋਰ / ਅਗਾਊਂ (ਕੋਈ ਵੀ ਖਾਤਾ)", "New Expense Head Name": "ਨਵੇਂ ਖਰਚੇ ਦੀ ਮੱਦ ਦਾ ਨਾਮ", "+ Add New Expense Head…": "+ ਨਵੀਂ ਖਰਚਾ ਮੱਦ ਜੋੜੋ…", "Loan-wise Repayment": "ਕਰਜ਼ੇ-ਵਾਰ ਮੁੜ-ਅਦਾਇਗੀ", "Fill Due Amounts": "ਦੇਣਯੋਗ ਰਕਮਾਂ ਭਰੋ", "Member Total": "ਮੈਂਬਰ ਦਾ ਕੁੱਲ", "Member Loan Summary": "ਮੈਂਬਰ ਕਰਜ਼ਾ ਸਾਰ", "Loan Register": "ਕਰਜ਼ਾ ਰਜਿਸਟਰ", "View Loans": "ਕਰਜ਼ੇ ਵੇਖੋ", "Active Loans": "ਚਾਲੂ ਕਰਜ਼ੇ", "Filter by Loan": "ਕਰਜ਼ੇ ਮੁਤਾਬਕ ਛਾਂਟੋ", "All Loans": "ਸਾਰੇ ਕਰਜ਼ੇ", "Member-wise": "ਮੈਂਬਰ-ਵਾਰ", "Loan-wise": "ਕਰਜ਼ਾ-ਵਾਰ", "Video Tutorials": "ਵੀਡੀਓ ਟਿਊਟੋਰੀਅਲ"};
+const TRANSLATIONS_PA = {"Daily Entries Upload":"ਰੋਜ਼ਾਨਾ ਐਂਟਰੀ ਅੱਪਲੋਡ","Bank Loan to SHG":"ਸਮੂਹ ਨੂੰ ਬੈਂਕ ਕਰਜ਼ਾ","Corpus":"ਕਾਰਪਸ (ਕੋਸ਼)","AI SHG Manager":"ਏ.ਆਈ. ਸਮੂਹ ਪ੍ਰਬੰਧਕ","Overview": "ਸੰਖੇਪ ਜਾਣਕਾਰੀ", "Field Operations": "ਖੇਤਰੀ ਕੰਮ", "Accounting": "ਲੇਖਾ-ਜੋਖਾ", "Quality & Compliance": "ਗੁਣਵੱਤਾ ਤੇ ਪਾਲਣਾ", "Records": "ਰਿਕਾਰਡ", "System": "ਸਿਸਟਮ", "Statements": "ਵਿਵਰਣ", "Monthly Member Statements": "ਮਾਸਿਕ ਮੈਂਬਰ ਵਿਵਰਣ", "Consolidated Monthly Statement": "ਇਕੱਠਾ ਮਾਸਿਕ ਵਿਵਰਣ", "Month-wise Savings & Loan Statement – Printable SHG Record": "ਮਹੀਨੇ-ਵਾਰ ਬੱਚਤ ਤੇ ਕਰਜ਼ਾ ਵਿਵਰਣ – ਛਾਪਣਯੋਗ ਸਮੂਹ ਰਿਕਾਰਡ", "Generate Monthly Statements": "ਮਾਸਿਕ ਵਿਵਰਣ ਤਿਆਰ ਕਰੋ", "Print All Members – Monthly Statements": "ਸਾਰੇ ਮੈਂਬਰਾਂ ਦੇ ਮਾਸਿਕ ਵਿਵਰਣ ਛਾਪੋ", "View Statement": "ਵਿਵਰਣ ਵੇਖੋ", "Print Statement": "ਵਿਵਰਣ ਛਾਪੋ", "Statement History": "ਵਿਵਰਣ ਦਾ ਇਤਿਹਾਸ", "Financial Year": "ਵਿੱਤੀ ਸਾਲ", "Month": "ਮਹੀਨਾ", "From Date": "ਸ਼ੁਰੂ ਦੀ ਮਿਤੀ", "To Date": "ਅੰਤਿਮ ਮਿਤੀ", "View Consolidated": "ਇਕੱਠਾ ਵਿਵਰਣ ਵੇਖੋ", "Print Consolidated": "ਇਕੱਠਾ ਵਿਵਰਣ ਛਾਪੋ", "Mark This Month as Sent": "ਇਸ ਮਹੀਨੇ ਨੂੰ ਭੇਜਿਆ ਹੋਇਆ ਦਰਜ ਕਰੋ", "Open / Regenerate": "ਖੋਲ੍ਹੋ / ਦੁਬਾਰਾ ਤਿਆਰ ਕਰੋ", "Opening Savings": "ਸ਼ੁਰੂਆਤੀ ਬੱਚਤ", "Closing Savings": "ਅੰਤਿਮ ਬੱਚਤ", "Loan O/S (closing)": "ਕਰਜ਼ਾ ਬਕਾਇਆ (ਅੰਤਿਮ)", "Overdue (closing)": "ਬਕਾਇਆ ਕਿਸ਼ਤਾਂ (ਅੰਤਿਮ)", "Statement": "ਵਿਵਰਣ", "Dashboard": "ਡੈਸ਼ਬੋਰਡ", "SHG Profile": "ਸਮੂਹ ਦਾ ਪ੍ਰੋਫਾਈਲ", "Members": "ਮੈਂਬਰ", "Meetings": "ਮੀਟਿੰਗਾਂ", "Savings": "ਬੱਚਤ", "Loans": "ਕਰਜ਼ੇ", "CIF": "ਸੀ.ਆਈ.ਐਫ਼.", "Transactions / Vouchers": "ਲੈਣ-ਦੇਣ / ਵਾਊਚਰ", "Cash Book": "ਨਕਦ ਵਹੀ", "Bank Book": "ਬੈਂਕ ਵਹੀ", "General Ledger": "ਆਮ ਖਾਤਾ ਵਹੀ", "Trial Balance": "ਤਲਪਟ (ਟ੍ਰਾਇਲ ਬੈਲੈਂਸ)", "Financial Statements": "ਵਿੱਤੀ ਵਿਵਰਣ", "Bank Reconciliation": "ਬੈਂਕ ਮਿਲਾਨ", "Data Quality Check": "ਡੇਟਾ ਗੁਣਵੱਤਾ ਜਾਂਚ", "Health Check": "ਸਿਹਤ ਜਾਂਚ", "SHG Grading": "ਸਮੂਹ ਗ੍ਰੇਡਿੰਗ", "LokOS Data Readiness & Export": "ਲੋਕਓਐਸ ਡੇਟਾ ਤਿਆਰੀ ਤੇ ਨਿਰਯਾਤ", "Audit Trail": "ਆਡਿਟ ਟ੍ਰੇਲ", "Reports": "ਰਿਪੋਰਟਾਂ", "Member Statement": "ਮੈਂਬਰ ਵਿਵਰਣ", "Backup & Restore": "ਬੈਕਅੱਪ ਤੇ ਬਹਾਲੀ", "Settings": "ਸੈਟਿੰਗਾਂ", "Help & Training": "ਸਹਾਇਤਾ ਤੇ ਸਿਖਲਾਈ", "Help Assistant": "ਸਹਾਇਕ", "Member Register": "ਮੈਂਬਰ ਰਜਿਸਟਰ", "SHG Meetings": "ਸਮੂਹ ਮੀਟਿੰਗਾਂ", "Savings Register": "ਬੱਚਤ ਰਜਿਸਟਰ", "Member Loans": "ਮੈਂਬਰ ਕਰਜ਼ੇ", "CIF Management": "ਸੀ.ਆਈ.ਐਫ਼. ਪ੍ਰਬੰਧ", "About This Application": "ਇਸ ਐਪ ਬਾਰੇ", "Get Started": "ਸ਼ੁਰੂ ਕਰੋ", "Recent Transactions": "ਤਾਜ਼ਾ ਲੈਣ-ਦੇਣ", "New Journal Voucher": "ਨਵਾਂ ਜਰਨਲ ਵਾਊਚਰ", "New Loan": "ਨਵਾਂ ਕਰਜ਼ਾ", "Record CIF Received": "ਸੀ.ਆਈ.ਐਫ਼. ਪ੍ਰਾਪਤੀ ਦਰਜ ਕਰੋ", "Bank Accounts": "ਬੈਂਕ ਖਾਤੇ", "Add Bank Account": "ਬੈਂਕ ਖਾਤਾ ਜੋੜੋ", "Opening Balances": "ਸ਼ੁਰੂਆਤੀ ਬਕਾਏ", "Expense Categories": "ਖਰਚ ਦੀਆਂ ਸ਼੍ਰੇਣੀਆਂ", "Monthly / Annual Closing": "ਮਾਸਿਕ / ਸਾਲਾਨਾ ਬੰਦ", "Grading Framework Version": "ਗ੍ਰੇਡਿੰਗ ਢਾਂਚੇ ਦਾ ਸੰਸਕਰਣ", "Current User": "ਮੌਜੂਦਾ ਵਰਤੋਂਕਾਰ", "Reset Application": "ਐਪ ਰੀਸੈੱਟ ਕਰੋ", "Restore from Backup": "ਬੈਕਅੱਪ ਤੋਂ ਬਹਾਲ ਕਰੋ", "Export Full Backup": "ਪੂਰਾ ਬੈਕਅੱਪ ਕੱਢੋ", "Backup Status": "ਬੈਕਅੱਪ ਦੀ ਸਥਿਤੀ", "Demo Data": "ਡੈਮੋ ਡੇਟਾ", "Device & Browser": "ਡਿਵਾਈਸ ਤੇ ਬ੍ਰਾਊਜ਼ਰ", "Data Quality Detail": "ਡੇਟਾ ਗੁਣਵੱਤਾ ਵੇਰਵਾ", "Data Quality Snapshot": "ਡੇਟਾ ਗੁਣਵੱਤਾ ਝਲਕ", "Sample Demo Data": "ਨਮੂਨਾ ਡੈਮੋ ਡੇਟਾ", "Conduct Meeting": "ਮੀਟਿੰਗ ਕਰੋ", "Record a Standalone Savings / Withdrawal Entry": "ਵੱਖਰੀ ਬੱਚਤ / ਨਿਕਾਸੀ ਐਂਟਰੀ ਦਰਜ ਕਰੋ", "Reconciliation vs Local Accounting Records": "ਸਥਾਨਕ ਲੇਖਾ ਰਿਕਾਰਡ ਨਾਲ ਮਿਲਾਨ", "Income & Expenditure Account": "ਆਮਦਨ ਤੇ ਖਰਚ ਖਾਤਾ", "Monthly Grading History": "ਮਹੀਨੇ-ਵਾਰ ਗ੍ਰੇਡਿੰਗ ਇਤਿਹਾਸ", "Try asking about…": "ਇਹ ਪੁੱਛ ਕੇ ਵੇਖੋ…", "Conversation": "ਗੱਲਬਾਤ", "Save": "ਸੰਭਾਲੋ", "Add": "ਜੋੜੋ", "Edit": "ਸੋਧੋ", "Cancel": "ਰੱਦ ਕਰੋ", "Remove": "ਹਟਾਓ", "Reverse": "ਉਲਟਾਓ", "Reopen": "ਮੁੜ ਖੋਲ੍ਹੋ", "Reconcile": "ਮਿਲਾਨ ਕਰੋ", "Ask": "ਪੁੱਛੋ", "Save Profile": "ਪ੍ਰੋਫਾਈਲ ਸੰਭਾਲੋ", "Save Member": "ਮੈਂਬਰ ਸੰਭਾਲੋ", "Post Meeting": "ਮੀਟਿੰਗ ਪੋਸਟ ਕਰੋ", "Post Voucher": "ਵਾਊਚਰ ਪੋਸਟ ਕਰੋ", "Post Entry": "ਐਂਟਰੀ ਪੋਸਟ ਕਰੋ", "Post CIF Receipt": "ਸੀ.ਆਈ.ਐਫ਼. ਪ੍ਰਾਪਤੀ ਪੋਸਟ ਕਰੋ", "Disburse Loan": "ਕਰਜ਼ਾ ਵੰਡੋ", "Mark Closed": "ਬੰਦ ਦਰਜ ਕਰੋ", "Close Period": "ਮਿਆਦ ਬੰਦ ਕਰੋ", "Set Up SHG Profile": "ਸਮੂਹ ਪ੍ਰੋਫਾਈਲ ਬਣਾਓ", "Add Members": "ਮੈਂਬਰ ਜੋੜੋ", "Load Sample Demo Data": "ਨਮੂਨਾ ਡੈਮੋ ਡੇਟਾ ਲੋਡ ਕਰੋ", "Clear Demo Data": "ਡੈਮੋ ਡੇਟਾ ਹਟਾਓ", "Take Backup Now": "ਹੁਣੇ ਬੈਕਅੱਪ ਲਓ", "Download Backup (.json)": "ਬੈਕਅੱਪ ਡਾਊਨਲੋਡ ਕਰੋ (.json)", "Restore from File": "ਫ਼ਾਈਲ ਤੋਂ ਬਹਾਲ ਕਰੋ", "Erase All Data": "ਸਾਰਾ ਡੇਟਾ ਮਿਟਾਓ", "Export Members CSV": "ਮੈਂਬਰਾਂ ਦੀ CSV ਕੱਢੋ", "Export Savings CSV": "ਬੱਚਤ ਦੀ CSV ਕੱਢੋ", "Export Loans CSV": "ਕਰਜ਼ਿਆਂ ਦੀ CSV ਕੱਢੋ", "Export Transactions CSV": "ਲੈਣ-ਦੇਣ ਦੀ CSV ਕੱਢੋ", "Date": "ਮਿਤੀ", "Amount ₹": "ਰਕਮ ₹", "Amount ₹ *": "ਰਕਮ ₹ *", "Name": "ਨਾਮ", "Name *": "ਨਾਮ *", "Member": "ਮੈਂਬਰ", "Member (optional)": "ਮੈਂਬਰ (ਚੋਣਵਾਂ)", "Member *": "ਮੈਂਬਰ *", "Mobile": "ਮੋਬਾਈਲ", "Village": "ਪਿੰਡ", "Status": "ਸਥਿਤੀ", "Narration": "ਵੇਰਵਾ", "Type": "ਕਿਸਮ", "Purpose": "ਮਕਸਦ", "Occupation": "ਕਿੱਤਾ", "Nominee": "ਨਾਮਜ਼ਦ", "President": "ਪ੍ਰਧਾਨ", "Secretary": "ਸਕੱਤਰ", "Treasurer / Bookkeeper": "ਖ਼ਜ਼ਾਨਚੀ / ਹਿਸਾਬ-ਕਿਤਾਬ ਰੱਖਣ ਵਾਲਾ", "Contact Details": "ਸੰਪਰਕ ਵੇਰਵਾ", "State": "ਰਾਜ", "District": "ਜ਼ਿਲ੍ਹਾ", "Block": "ਬਲਾਕ", "Gram Panchayat": "ਗ੍ਰਾਮ ਪੰਚਾਇਤ", "VO / CLF": "ਗ੍ਰਾਮ ਸੰਗਠਨ / ਕਲੱਸਟਰ ਫੈਡਰੇਸ਼ਨ", "Formation Date": "ਸਥਾਪਨਾ ਦੀ ਮਿਤੀ", "Meeting Day": "ਮੀਟਿੰਗ ਦਾ ਦਿਨ", "Meeting Frequency": "ਮੀਟਿੰਗ ਦੀ ਗਿਣਤੀ", "SHG ID": "ਸਮੂਹ ਆਈ.ਡੀ.", "SHG Name *": "ਸਮੂਹ ਦਾ ਨਾਮ *", "Financial Year Start (MM-DD)": "ਵਿੱਤੀ ਸਾਲ ਦੀ ਸ਼ੁਰੂਆਤ (ਮਹੀਨਾ-ਦਿਨ)", "Bank Name": "ਬੈਂਕ ਦਾ ਨਾਮ", "Branch": "ਸ਼ਾਖਾ", "Account Number": "ਖਾਤਾ ਨੰਬਰ", "IFSC": "ਆਈ.ਐਫ਼.ਐਸ.ਸੀ.", "Date of Joining": "ਸ਼ਾਮਲ ਹੋਣ ਦੀ ਮਿਤੀ", "Bank Account No.": "ਬੈਂਕ ਖਾਤਾ ਨੰ.", "Meeting Date *": "ਮੀਟਿੰਗ ਦੀ ਮਿਤੀ *", "Collect In": "ਇਸ ਵਿੱਚ ਇਕੱਠਾ ਕਰੋ", "Cash / Bank": "ਨਕਦ / ਬੈਂਕ", "Cash / Bank Out": "ਨਕਦ / ਬੈਂਕ ਤੋਂ ਅਦਾਇਗੀ", "Category": "ਸ਼੍ਰੇਣੀ", "Sanction Date": "ਮਨਜ਼ੂਰੀ ਦੀ ਮਿਤੀ", "Disbursement Date": "ਵੰਡ ਦੀ ਮਿਤੀ", "Principal ₹": "ਮੂਲ ਰਕਮ ₹", "Principal ₹ *": "ਮੂਲ ਰਕਮ ₹ *", "Interest Rate % p.a.": "ਵਿਆਜ ਦਰ % ਸਾਲਾਨਾ", "Instalments": "ਕਿਸ਼ਤਾਂ", "Source": "ਸਰੋਤ", "Received Into": "ਇਸ ਵਿੱਚ ਪ੍ਰਾਪਤ", "Repayment Period (months)": "ਮੁੜ-ਅਦਾਇਗੀ ਦੀ ਮਿਆਦ (ਮਹੀਨੇ)", "Debit Account *": "ਡੈਬਿਟ ਖਾਤਾ *", "Credit Account *": "ਕ੍ਰੈਡਿਟ ਖਾਤਾ *", "Select Account": "ਖਾਤਾ ਚੁਣੋ", "Select Member": "ਮੈਂਬਰ ਚੁਣੋ", "Role": "ਭੂਮਿਕਾ", "Version Label": "ਸੰਸਕਰਣ ਲੇਬਲ", "Opening Cash ₹": "ਸ਼ੁਰੂਆਤੀ ਨਕਦ ₹", "Opening Bank ₹": "ਸ਼ੁਰੂਆਤੀ ਬੈਂਕ ₹", "As on Date": "ਇਸ ਮਿਤੀ ਤੱਕ", "Close Month": "ਮਹੀਨਾ ਬੰਦ ਕਰੋ", "Reopen Month": "ਮਹੀਨਾ ਮੁੜ ਖੋਲ੍ਹੋ", "Bank Statement Balance ₹": "ਬੈਂਕ ਸਟੇਟਮੈਂਟ ਦਾ ਬਕਾਇਆ ₹", "Unpresented Cheques (−) ₹": "ਅਣ-ਭੁਗਤਾਨੇ ਚੈੱਕ (−) ₹", "Deposits in Transit (+) ₹": "ਰਸਤੇ ਵਿੱਚ ਜਮ੍ਹਾਂ (+) ₹", "Bank Charges Not Recorded (−) ₹": "ਦਰਜ ਨਾ ਹੋਏ ਬੈਂਕ ਖਰਚੇ (−) ₹", "Interest Credited Not Recorded (+) ₹": "ਦਰਜ ਨਾ ਹੋਇਆ ਜਮ੍ਹਾਂ ਹੋਇਆ ਵਿਆਜ (+) ₹", "Ask a question about using this app": "ਇਸ ਐਪ ਦੀ ਵਰਤੋਂ ਬਾਰੇ ਸਵਾਲ ਪੁੱਛੋ", "Account Head": "ਖਾਤਾ ਸਿਰਲੇਖ", "Account No.": "ਖਾਤਾ ਨੰ.", "Action": "ਕਾਰਵਾਈ", "Amount": "ਰਕਮ", "Attendance": "ਹਾਜ਼ਰੀ", "Balance": "ਬਕਾਇਆ", "Bank": "ਬੈਂਕ", "Check": "ਜਾਂਚ", "Closing Balance": "ਅੰਤਿਮ ਬਕਾਇਆ", "Credit": "ਕ੍ਰੈਡਿਟ", "Debit": "ਡੈਬਿਟ", "Details": "ਵੇਰਵੇ", "Expenses": "ਖਰਚੇ", "Father/Husband": "ਪਿਤਾ/ਪਤੀ", "Framework Version": "ਢਾਂਚੇ ਦਾ ਸੰਸਕਰਣ", "Grade": "ਗ੍ਰੇਡ", "Head": "ਸਿਰਲੇਖ", "ID": "ਆਈ.ਡੀ.", "Item": "ਮੱਦ", "Loan ID": "ਕਰਜ਼ਾ ਆਈ.ਡੀ.", "Loan O/S": "ਕਰਜ਼ਾ ਬਕਾਇਆ", "New Loans": "ਨਵੇਂ ਕਰਜ਼ੇ", "Next Due": "ਅਗਲੀ ਕਿਸ਼ਤ", "O/S Principal": "ਬਕਾਇਆ ਮੂਲ ਰਕਮ", "Particulars": "ਵੇਰਵਾ", "Payments (Cr)": "ਅਦਾਇਗੀਆਂ (ਕ੍ਰੈਡਿਟ)", "Period (months)": "ਮਿਆਦ (ਮਹੀਨੇ)", "Principal": "ਮੂਲ ਰਕਮ", "Rate %": "ਦਰ %", "Receipts (Dr)": "ਪ੍ਰਾਪਤੀਆਂ (ਡੈਬਿਟ)", "Repayment": "ਮੁੜ-ਅਦਾਇਗੀ", "Result": "ਨਤੀਜਾ", "SHG Accounting Records": "ਸਮੂਹ ਦੇ ਲੇਖਾ ਰਿਕਾਰਡ", "Savings Bal.": "ਬੱਚਤ ਬਕਾਇਆ", "Score": "ਅੰਕ", "Total Saved": "ਕੁੱਲ ਬੱਚਤ", "User": "ਵਰਤੋਂਕਾਰ", "Voucher": "ਵਾਊਚਰ", "When": "ਕਦੋਂ", "Withdrawn": "ਨਿਕਾਸੀ", "Active": "ਚਾਲੂ", "Inactive": "ਗ਼ੈਰ-ਸਰਗਰਮ", "Exited": "ਬਾਹਰ ਹੋਇਆ", "Closed": "ਬੰਦ", "Overdue": "ਮਿਆਦ ਲੰਘੀ", "Posted": "ਪੋਸਟ ਹੋਇਆ", "Reversed": "ਉਲਟਾਇਆ ਗਿਆ", "Reversal": "ਉਲਟਾਅ", "Ready": "ਤਿਆਰ", "Error": "ਗ਼ਲਤੀ", "Attention Required": "ਧਿਆਨ ਦੀ ਲੋੜ", "Healthy": "ਠੀਕ", "Needs Attention": "ਧਿਆਨ ਦੀ ਲੋੜ ਹੈ", "Attention Recommended": "ਧਿਆਨ ਦੇਣ ਦੀ ਸਿਫ਼ਾਰਸ਼", "Never": "ਕਦੇ ਨਹੀਂ", "Yes": "ਹਾਂ", "No": "ਨਹੀਂ", "Online": "ਆਨਲਾਈਨ", "Weekly": "ਹਫ਼ਤਾਵਾਰੀ", "Fortnightly": "ਪੰਦਰਵਾੜਾ", "Monthly": "ਮਹੀਨਾਵਾਰ", "Monday": "ਸੋਮਵਾਰ", "Tuesday": "ਮੰਗਲਵਾਰ", "Wednesday": "ਬੁੱਧਵਾਰ", "Thursday": "ਵੀਰਵਾਰ", "Friday": "ਸ਼ੁੱਕਰਵਾਰ", "Saturday": "ਸ਼ਨੀਵਾਰ", "Sunday": "ਐਤਵਾਰ", "Cash": "ਨਕਦ", "Unnamed SHG": "ਬਿਨਾਂ ਨਾਮ ਦਾ ਸਮੂਹ", "Deposit to Bank": "ਬੈਂਕ ਵਿੱਚ ਜਮ੍ਹਾਂ", "Due Now": "ਹੁਣ ਦੇਣਯੋਗ", "Row Total": "ਕਤਾਰ ਦਾ ਕੁੱਲ", "Present": "ਹਾਜ਼ਰ", "Total Savings": "ਕੁੱਲ ਬੱਚਤ", "Total Principal + Interest": "ਕੁੱਲ ਮੂਲ + ਵਿਆਜ", "Total Fines": "ਕੁੱਲ ਜੁਰਮਾਨੇ", "Total Received": "ਕੁੱਲ ਪ੍ਰਾਪਤ", "Principal Due": "ਦੇਣਯੋਗ ਮੂਲ ਰਕਮ", "Interest Due": "ਦੇਣਯੋਗ ਵਿਆਜ", "Arrears": "ਬਕਾਇਆ ਰਕਮ", "Total Due": "ਕੁੱਲ ਦੇਣਯੋਗ", "Use in Grid": "ਗ੍ਰਿੱਡ ਵਿੱਚ ਵਰਤੋ", "Post Deposit": "ਜਮ੍ਹਾਂ ਪੋਸਟ ਕਰੋ", "Bank Account": "ਬੈਂਕ ਖਾਤਾ", "Deposit / Reference No.": "ਜਮ੍ਹਾਂ / ਹਵਾਲਾ ਨੰ.", "Remarks": "ਟਿੱਪਣੀਆਂ", "Deposit Date": "ਜਮ੍ਹਾਂ ਦੀ ਮਿਤੀ", "Confirm & Close": "ਪੁਸ਼ਟੀ ਕਰੋ ਤੇ ਬੰਦ ਕਰੋ", "Run Closing Checklist": "ਬੰਦ ਕਰਨ ਦੀ ਜਾਂਚ ਚਲਾਓ", "Meeting Summary": "ਮੀਟਿੰਗ ਦਾ ਸਾਰ", "Back to Edit": "ਸੋਧ ਤੇ ਵਾਪਸ ਜਾਓ", "Review & Post Meeting": "ਮੀਟਿੰਗ ਦੀ ਸਮੀਖਿਆ ਕਰੋ ਤੇ ਪੋਸਟ ਕਰੋ", "Deposit Meeting Collection into Bank (optional)": "ਮੀਟਿੰਗ ਦੀ ਉਗਰਾਹੀ ਬੈਂਕ ਵਿੱਚ ਜਮ੍ਹਾਂ ਕਰੋ (ਚੋਣਵਾਂ)", "New Loans Disbursed": "ਵੰਡੇ ਗਏ ਨਵੇਂ ਕਰਜ਼ੇ", "Cash Collection": "ਨਕਦ ਉਗਰਾਹੀ", "Bank Collection": "ਬੈਂਕ ਉਗਰਾਹੀ", "Proposed Bank Deposit": "ਪ੍ਰਸਤਾਵਿਤ ਬੈਂਕ ਜਮ੍ਹਾਂ", "Net Cash Remaining": "ਬਾਕੀ ਸ਼ੁੱਧ ਨਕਦ", "Members Present": "ਹਾਜ਼ਰ ਮੈਂਬਰ", "Total Collection": "ਕੁੱਲ ਉਗਰਾਹੀ", "Net Collection (after new loans & expenses)": "ਸ਼ੁੱਧ ਉਗਰਾਹੀ (ਨਵੇਂ ਕਰਜ਼ਿਆਂ ਤੇ ਖਰਚਿਆਂ ਤੋਂ ਬਾਅਦ)", "Principal Paid": "ਅਦਾ ਕੀਤੀ ਮੂਲ ਰਕਮ", "Interest Paid": "ਅਦਾ ਕੀਤਾ ਵਿਆਜ", "Balance Due": "ਬਕਾਇਆ ਰਕਮ", "Eligible for Closure": "ਬੰਦ ਕਰਨ ਯੋਗ", "Total Principal": "ਕੁੱਲ ਮੂਲ ਰਕਮ", "Total Interest": "ਕੁੱਲ ਵਿਆਜ", "Members with Repayment Due": "ਅਦਾਇਗੀ ਵਾਲੇ ਮੈਂਬਰ", "New Loan Disbursed at this Meeting (optional)": "ਇਸ ਮੀਟਿੰਗ ਵਿੱਚ ਵੰਡਿਆ ਨਵਾਂ ਕਰਜ਼ਾ (ਚੋਣਵਾਂ)", "Meeting Expenses (optional)": "ਮੀਟਿੰਗ ਦੇ ਖਰਚੇ (ਚੋਣਵੇਂ)", "Share": "ਸਾਂਝਾ ਕਰੋ", "Bank Linkage": "ਬੈਂਕ ਲਿੰਕੇਜ", "Bank Loan Application (CCL / Term Loan)": "ਬੈਂਕ ਕਰਜ਼ਾ ਅਰਜ਼ੀ (ਸੀ.ਸੀ.ਐਲ. / ਮਿਆਦੀ ਕਰਜ਼ਾ)", "Current Corpus": "ਮੌਜੂਦਾ ਕੋਸ਼", "Total Corpus": "ਕੁੱਲ ਕੋਸ਼", "Notes to Accounts": "ਖਾਤਿਆਂ ਦੇ ਨੋਟ", "Dose-wise Eligibility (Configurable)": "ਡੋਜ਼-ਵਾਰ ਯੋਗਤਾ (ਸੰਰਚਨਾਯੋਗ)", "Draft Application": "ਅਰਜ਼ੀ ਦਾ ਖਰੜਾ", "Facility Type": "ਸਹੂਲਤ ਦੀ ਕਿਸਮ", "Dose / Cycle": "ਡੋਜ਼ / ਚੱਕਰ", "Amount Applied For": "ਮੰਗੀ ਗਈ ਰਕਮ", "Purpose / Micro Credit Plan Summary": "ਮਕਸਦ / ਸੂਖਮ ਕਰਜ਼ਾ ਯੋਜਨਾ ਦਾ ਸਾਰ", "Generate Draft Application": "ਅਰਜ਼ੀ ਦਾ ਖਰੜਾ ਬਣਾਓ", "Draft Letter": "ਖਰੜਾ ਪੱਤਰ", "Application Date": "ਅਰਜ਼ੀ ਦੀ ਮਿਤੀ", "Proposed Repayment Period (months, for Term Loan)": "ਪ੍ਰਸਤਾਵਿਤ ਮੁੜ-ਅਦਾਇਗੀ ਮਿਆਦ (ਮਹੀਨੇ, ਮਿਆਦੀ ਕਰਜ਼ੇ ਲਈ)", "Download (.txt)": "ਡਾਊਨਲੋਡ ਕਰੋ (.txt)", "Members Savings": "ਮੈਂਬਰਾਂ ਦੀ ਬੱਚਤ", "Members Loan": "ਮੈਂਬਰਾਂ ਦਾ ਕਰਜ਼ਾ", "Members Savings Register": "ਮੈਂਬਰਾਂ ਦਾ ਬੱਚਤ ਰਜਿਸਟਰ", "Members Loan Register": "ਮੈਂਬਰਾਂ ਦਾ ਕਰਜ਼ਾ ਰਜਿਸਟਰ", "UPI Account": "ਯੂ.ਪੀ.ਆਈ. ਖਾਤਾ", "UPI Balance": "ਯੂ.ਪੀ.ਆਈ. ਬਕਾਇਆ", "UPI Book": "ਯੂ.ਪੀ.ਆਈ. ਵਹੀ", "Cash / Bank / UPI": "ਨਕਦ / ਬੈਂਕ / ਯੂ.ਪੀ.ਆਈ.", "Transfer Between Cash / Bank / UPI": "ਨਕਦ / ਬੈਂਕ / ਯੂ.ਪੀ.ਆਈ. ਵਿਚਕਾਰ ਤਬਾਦਲਾ", "Transfer Funds": "ਰਕਮ ਤਬਦੀਲ ਕਰੋ", "Post Transfer": "ਤਬਾਦਲਾ ਪੋਸਟ ਕਰੋ", "Revolving Fund (RF)": "ਘੁੰਮਦਾ ਫੰਡ (ਆਰ.ਐਫ਼.)", "Record RF Received": "ਆਰ.ਐਫ਼. ਪ੍ਰਾਪਤੀ ਦਰਜ ਕਰੋ", "Post RF Receipt": "ਆਰ.ਐਫ਼. ਪ੍ਰਾਪਤੀ ਪੋਸਟ ਕਰੋ", "Bank Loan to SHG (TL / CC)": "ਸਮੂਹ ਨੂੰ ਬੈਂਕ ਕਰਜ਼ਾ (ਟੀ.ਐਲ. / ਸੀ.ਸੀ.)", "Record Sanction": "ਮਨਜ਼ੂਰੀ ਦਰਜ ਕਰੋ", "Sanctioned Amount": "ਮਨਜ਼ੂਰ ਰਕਮ", "Save Sanction": "ਮਨਜ਼ੂਰੀ ਸੰਭਾਲੋ", "Drawal": "ਨਿਕਾਸੀ", "Repay": "ਮੁੜ-ਅਦਾ ਕਰੋ", "Record Drawal / Utilisation": "ਨਿਕਾਸੀ / ਵਰਤੋਂ ਦਰਜ ਕਰੋ", "Post Drawal": "ਨਿਕਾਸੀ ਪੋਸਟ ਕਰੋ", "Record Repayment": "ਮੁੜ-ਅਦਾਇਗੀ ਦਰਜ ਕਰੋ", "Post Repayment": "ਮੁੜ-ਅਦਾਇਗੀ ਪੋਸਟ ਕਰੋ", "Transaction Nature": "ਲੈਣ-ਦੇਣ ਦੀ ਕਿਸਮ", "Expense / Purchase of Asset": "ਖਰਚਾ / ਜਾਇਦਾਦ ਦੀ ਖ਼ਰੀਦ", "Other Income Received": "ਹੋਰ ਆਮਦਨ ਪ੍ਰਾਪਤ", "Fund Transfer (Cash/Bank/UPI)": "ਰਕਮ ਤਬਾਦਲਾ (ਨਕਦ/ਬੈਂਕ/ਯੂ.ਪੀ.ਆਈ.)", "Other / Advanced (any account)": "ਹੋਰ / ਅਗਾਊਂ (ਕੋਈ ਵੀ ਖਾਤਾ)", "New Expense Head Name": "ਨਵੇਂ ਖਰਚੇ ਦੀ ਮੱਦ ਦਾ ਨਾਮ", "+ Add New Expense Head…": "+ ਨਵੀਂ ਖਰਚਾ ਮੱਦ ਜੋੜੋ…", "Loan-wise Repayment": "ਕਰਜ਼ੇ-ਵਾਰ ਮੁੜ-ਅਦਾਇਗੀ", "Fill Due Amounts": "ਦੇਣਯੋਗ ਰਕਮਾਂ ਭਰੋ", "Member Total": "ਮੈਂਬਰ ਦਾ ਕੁੱਲ", "Member Loan Summary": "ਮੈਂਬਰ ਕਰਜ਼ਾ ਸਾਰ", "Loan Register": "ਕਰਜ਼ਾ ਰਜਿਸਟਰ", "View Loans": "ਕਰਜ਼ੇ ਵੇਖੋ", "Active Loans": "ਚਾਲੂ ਕਰਜ਼ੇ", "Filter by Loan": "ਕਰਜ਼ੇ ਮੁਤਾਬਕ ਛਾਂਟੋ", "All Loans": "ਸਾਰੇ ਕਰਜ਼ੇ", "Member-wise": "ਮੈਂਬਰ-ਵਾਰ", "Loan-wise": "ਕਰਜ਼ਾ-ਵਾਰ", "Video Tutorials": "ਵੀਡੀਓ ਟਿਊਟੋਰੀਅਲ"};
 function languageToggleHTML(){
   const lang = curLang();
   const b=(c,t)=>`<button class="btn small ${lang===c?'':'secondary'}" style="padding:4px 10px" onclick="setLanguage('${c}')">${t}</button>`;
@@ -1534,6 +1550,12 @@ const TUTORIALS = [
   ['Read the reason, correct the entry (member, loan or amount) and enter it again.','कारण पढ़ें, प्रविष्टि सुधारें (सदस्य, ऋण या राशि) और फिर दर्ज करें।','ਕਾਰਨ ਪੜ੍ਹੋ, ਐਂਟਰੀ ਠੀਕ ਕਰੋ (ਮੈਂਬਰ, ਕਰਜ਼ਾ ਜਾਂ ਰਕਮ) ਅਤੇ ਦੁਬਾਰਾ ਦਰਜ ਕਰੋ।'],
   ['For a difference already in the data, press the Fix button in the pop-up.','डेटा में पहले से अंतर हो तो पॉप-अप में "ठीक करें" बटन दबाएँ।','ਡਾਟੇ ਵਿੱਚ ਪਹਿਲਾਂ ਤੋਂ ਫ਼ਰਕ ਹੋਵੇ ਤਾਂ ਪੌਪ-ਅੱਪ ਵਿੱਚ "ਠੀਕ ਕਰੋ" ਬਟਨ ਦਬਾਓ।'],
   ['The fix is a reversal kept in the Audit Trail — nothing is deleted.','सुधार एक रिवर्सल है जो ऑडिट ट्रेल में रहता है — कुछ डिलीट नहीं होता।','ਸੁਧਾਰ ਇੱਕ ਰਿਵਰਸਲ ਹੈ ਜੋ ਆਡਿਟ ਟ੍ਰੇਲ ਵਿੱਚ ਰਹਿੰਦਾ ਹੈ — ਕੁਝ ਮਿਟਾਇਆ ਨਹੀਂ ਜਾਂਦਾ।']]}
+ ,{id:'t11', route:'dailyimport', icon:'📤', title:['11. Upload daily entries from Excel','11. एक्सेल से दैनिक प्रविष्टियाँ अपलोड करें','11. ਐਕਸਲ ਤੋਂ ਰੋਜ਼ਾਨਾ ਐਂਟਰੀਆਂ ਅੱਪਲੋਡ ਕਰੋ'], steps:[
+  ['Open Daily Entries Upload and download the Excel sheet.','"Daily Entries Upload" खोलें और एक्सेल शीट डाउनलोड करें।','"Daily Entries Upload" ਖੋਲ੍ਹੋ ਅਤੇ ਐਕਸਲ ਸ਼ੀਟ ਡਾਊਨਲੋਡ ਕਰੋ।'],
+  ['Fill one row for each entry: date, type (Savings, Repayment, Loan Given, Expense, CIF, RF), member, amount.','हर प्रविष्टि की एक पंक्ति भरें: तारीख, प्रकार (बचत, वापसी, ऋण, खर्च, सीआईएफ, आरएफ), सदस्य, राशि।','ਹਰ ਐਂਟਰੀ ਦੀ ਇੱਕ ਕਤਾਰ ਭਰੋ: ਮਿਤੀ, ਕਿਸਮ (ਬੱਚਤ, ਵਾਪਸੀ, ਕਰਜ਼ਾ, ਖਰਚਾ, ਸੀ.ਆਈ.ਐਫ਼., ਆਰ.ਐਫ਼.), ਮੈਂਬਰ, ਰਕਮ।'],
+  ['Write member names exactly as in the Members list. Save As CSV.','सदस्य का नाम सूची जैसा ही लिखें। CSV में सेव करें।','ਮੈਂਬਰ ਦਾ ਨਾਮ ਸੂਚੀ ਵਾਂਗ ਹੀ ਲਿਖੋ। CSV ਵਿੱਚ ਸੇਵ ਕਰੋ।'],
+  ['Choose the file and press Check my file. Fix any row shown in red.','फ़ाइल चुनें और "Check my file" दबाएँ। लाल दिखी पंक्तियाँ ठीक करें।','ਫ਼ਾਈਲ ਚੁਣੋ ਅਤੇ "Check my file" ਦਬਾਓ। ਲਾਲ ਦਿਖੀਆਂ ਕਤਾਰਾਂ ਠੀਕ ਕਰੋ।'],
+  ['Press Post. Entries go in date by date and all books and statements are ready.','"Post" दबाएँ। प्रविष्टियाँ तारीख-दर-तारीख दर्ज होती हैं और सारी बहियाँ व विवरण तैयार।','"Post" ਦਬਾਓ। ਐਂਟਰੀਆਂ ਮਿਤੀ-ਦਰ-ਮਿਤੀ ਦਰਜ ਹੁੰਦੀਆਂ ਹਨ ਅਤੇ ਸਾਰੀਆਂ ਬਹੀਆਂ ਤੇ ਵਿਵਰਣ ਤਿਆਰ।']]}
 ];
 let TUT_CUR = 't1';
 function tutVideoLinks(){ if(!DB.settings.videoLinks) DB.settings.videoLinks = {}; return DB.settings.videoLinks; }
@@ -1647,6 +1669,82 @@ function viewTutorials(){
    </div></div>`;
 }
 
+
+/* ============================================================ EASY MODE (for users with basic schooling)
+   Presentation only: a short menu with plain words, big picture buttons, bigger text, and a button that
+   reads the screen aloud. Every full feature stays one tap away ("Show all menus"). */
+const EASY_NAV = [
+  {id:'dashboard', ic:'🏠', t:['Home','होम','ਘਰ']},
+  {id:'meetings', ic:'🧑‍🤝‍🧑', t:['Meeting','बैठक','ਮੀਟਿੰਗ']},
+  {id:'members', ic:'👩', t:['Members','सदस्य','ਮੈਂਬਰ']},
+  {id:'savings', ic:'💰', t:['Savings','बचत','ਬੱਚਤ']},
+  {id:'loans', ic:'🏦', t:['Loans','ऋण','ਕਰਜ਼ਾ']},
+  {id:'monthlystatements', ic:'📄', t:['Print statements','विवरण छापें','ਵਿਵਰਣ ਛਾਪੋ']},
+  {id:'tutorials', ic:'🎬', t:['Learn by video','वीडियो से सीखें','ਵੀਡੀਓ ਤੋਂ ਸਿੱਖੋ']},
+  {id:'backup', ic:'💾', t:['Save backup','बैकअप रखें','ਬੈਕਅੱਪ ਰੱਖੋ']},
+  {id:'helpai', ic:'❓', t:['Ask for help','मदद माँगें','ਮਦਦ ਮੰਗੋ']}
+];
+function isEasy(){ return !!(DB && DB.settings && DB.settings.easyMode); }
+function setEasyMode(on){ DB.settings.easyMode = !!on; if(on && !DB.settings.textScale) DB.settings.textScale = 1.15; saveDB(); ROUTE='dashboard'; render(); }
+function setTextScale(s){ DB.settings.textScale = s; saveDB(); applyEasyLook(); }
+function applyEasyLook(){
+  try{
+    document.body.classList.toggle('easy', isEasy());
+    const s = (DB.settings.textScale||1);
+    document.body.style.zoom = (s===1 ? '' : String(s));
+  }catch(e){}
+}
+function easyNavHTML(){
+  return EASY_NAV.map(n=>`<li><a class="${ROUTE===n.id?'active':''}" onclick="go('${n.id}')" style="font-size:17px;padding:13px 14px">${n.ic} &nbsp;<span>${esc(pick3(n.t))}</span></a></li>`).join('')
+   + `<li class="easyfoot"><a onclick="setEasyMode(false)">⚙ &nbsp;<span>${esc(T3('Show all menus','सभी मेनू दिखाएँ','ਸਾਰੇ ਮੇਨੂ ਵਿਖਾਓ'))}</span></a></li>`;
+}
+function viewEasyHome(){
+  const T = (a,b,c)=>esc(T3(a,b,c));
+  const tiles = [
+    ['meetings','🧑‍🤝‍🧑','#1d4ed8',['Hold a meeting','बैठक करें','ਮੀਟਿੰਗ ਕਰੋ'],['Savings, repayments, new loan','बचत, वापसी, नया ऋण','ਬੱਚਤ, ਵਾਪਸੀ, ਨਵਾਂ ਕਰਜ਼ਾ']],
+    ['members','👩','#7c3aed',['Members','सदस्य','ਮੈਂਬਰ'],['Add or see members','सदस्य जोड़ें या देखें','ਮੈਂਬਰ ਜੋੜੋ ਜਾਂ ਵੇਖੋ']],
+    ['savings','💰','#15803d',['Savings','बचत','ਬੱਚਤ'],['Deposit or take out','जमा या निकासी','ਜਮ੍ਹਾਂ ਜਾਂ ਨਿਕਾਸੀ']],
+    ['loans','🏦','#b45309',['Loans','ऋण','ਕਰਜ਼ਾ'],['Give a loan, see dues','ऋण दें, बकाया देखें','ਕਰਜ਼ਾ ਦਿਓ, ਬਕਾਇਆ ਵੇਖੋ']],
+    ['monthlystatements','📄','#0e7490',['Print statements','विवरण छापें','ਵਿਵਰਣ ਛਾਪੋ'],['Monthly slip for each member','हर सदस्य की मासिक पर्ची','ਹਰ ਮੈਂਬਰ ਦੀ ਮਹੀਨਾਵਾਰ ਪਰਚੀ']],
+    ['tutorials','🎬','#c2410c',['Learn by video','वीडियो से सीखें','ਵੀਡੀਓ ਤੋਂ ਸਿੱਖੋ'],['Step by step, with voice','चरण-दर-चरण, आवाज़ के साथ','ਕਦਮ-ਦਰ-ਕਦਮ, ਆਵਾਜ਼ ਨਾਲ']],
+    ['backup','💾','#475569',['Save backup','बैकअप रखें','ਬੈਕਅੱਪ ਰੱਖੋ'],['Do this after every meeting','हर बैठक के बाद करें','ਹਰ ਮੀਟਿੰਗ ਮਗਰੋਂ ਕਰੋ']],
+    ['helpai','❓','#be185d',['Ask for help','मदद माँगें','ਮਦਦ ਮੰਗੋ'],['Type or speak your question','सवाल लिखें या बोलें','ਸਵਾਲ ਲਿਖੋ ਜਾਂ ਬੋਲੋ']]
+  ].map(([r,ic,col,t,s])=>`<button class="easy-tile" style="background:${col}" onclick="go('${r}')"><span class="ic">${ic}</span><span class="lb">${esc(pick3(t))}</span><span class="sb">${esc(pick3(s))}</span></button>`).join('');
+  const members = activeMembers().length;
+  const loansOut = DB.loans.filter(l=>l.status!=='Closed').reduce((s,l)=>s+loanOutstanding(l.id).principal,0);
+  const savings = activeMembers().reduce((s,m)=>s+memberSavingsBalance(m.id),0);
+  return `<div class="section-title"><h2>${T('What do you want to do today?','आज क्या करना है?','ਅੱਜ ਕੀ ਕਰਨਾ ਹੈ?')}</h2></div>
+    <div class="easy-grid">${tiles}</div>
+    <div class="card"><h3 style="margin-top:0">${T('Our group today','हमारा समूह आज','ਸਾਡਾ ਸਮੂਹ ਅੱਜ')}</h3><div class="easy-sum">
+      <div><span>${T('Cash in hand','हाथ में नकद','ਹੱਥ ਵਿੱਚ ਨਕਦ')}</span><b>${rupee(accountBalance('CASH'))}</b></div>
+      <div><span>${T('Money in bank','बैंक में पैसा','ਬੈਂਕ ਵਿੱਚ ਪੈਸਾ')}</span><b>${rupee(accountBalance('BANK'))}</b></div>
+      <div><span>${T('Total savings of members','सदस्यों की कुल बचत','ਮੈਂਬਰਾਂ ਦੀ ਕੁੱਲ ਬੱਚਤ')}</span><b>${rupee(savings)}</b></div>
+      <div><span>${T('Loans given, not yet returned','दिए गए ऋण, जो लौटे नहीं','ਦਿੱਤੇ ਕਰਜ਼ੇ, ਜੋ ਮੁੜੇ ਨਹੀਂ')}</span><b>${rupee(loansOut)}</b></div>
+      <div><span>${T('Members','सदस्य','ਮੈਂਬਰ')}</span><b>${members}</b></div></div></div>
+    <div class="card"><h3 style="margin-top:0">${T('Text size','अक्षरों का आकार','ਅੱਖਰਾਂ ਦਾ ਆਕਾਰ')}</h3><div class="btn-row">
+      ${[[1,'A'],[1.15,'A+'],[1.3,'A++']].map(([s,l])=>`<button class="btn ${(DB.settings.textScale||1)===s?'':'secondary'}" onclick="setTextScale(${s})">${l}</button>`).join('')}
+      <button class="btn secondary" onclick="setEasyMode(false)">⚙ ${T('Show all menus','सभी मेनू दिखाएँ','ਸਾਰੇ ਮੇਨੂ ਵਿਖਾਓ')}</button></div>
+      <p class="hint">${T('Tip: press the orange 🔊 button on any screen to hear it read aloud.','सुझाव: किसी भी स्क्रीन पर नारंगी 🔊 बटन दबाकर उसे सुनें।','ਸੁਝਾਅ: ਕਿਸੇ ਵੀ ਸਕ੍ਰੀਨ ਤੇ ਸੰਤਰੀ 🔊 ਬਟਨ ਦਬਾ ਕੇ ਉਸਨੂੰ ਸੁਣੋ।')}</p></div>`;
+}
+function easyModeCard(){
+  return `<div class="card" style="border-left:4px solid #15803d;margin-bottom:14px;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+    <div><b>🙂 ${esc(T3('Easy Mode','आसान मोड','ਆਸਾਨ ਮੋਡ'))}</b><div class="hint">${esc(T3('Big picture buttons, simple words, bigger text.','बड़े चित्र बटन, सरल शब्द, बड़े अक्षर।','ਵੱਡੇ ਤਸਵੀਰ ਬਟਨ, ਸਰਲ ਸ਼ਬਦ, ਵੱਡੇ ਅੱਖਰ।'))}</div></div>
+    <button class="btn" style="background:#15803d" onclick="setEasyMode(true)">${esc(T3('Switch to Easy Mode','आसान मोड चालू करें','ਆਸਾਨ ਮੋਡ ਚਾਲੂ ਕਰੋ'))}</button></div>`;
+}
+let READ_ON = false;
+function readScreenAloud(){
+  try{
+    if(READ_ON){ window.speechSynthesis.cancel(); READ_ON=false; return; }
+    const root = document.getElementById('modalRoot'); const src = (root && root.innerHTML.trim()) ? root : document.getElementById('content');
+    let text = (src.innerText||'').replace(/\s+/g,' ').trim().slice(0,1500);
+    if(!text){ return; }
+    const L = curLang(); const vc = tutVoiceFor(L);
+    if(L!=='en' && !vc){ flash('No '+(L==='hi'?'Hindi':'Punjabi')+' voice on this phone. Install one in Settings → Language / Text-to-speech.','error'); render(); return; }
+    window.speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(text); u.lang = speechLang(); if(vc) u.voice = vc; u.onend=()=>{READ_ON=false;}; READ_ON=true; window.speechSynthesis.speak(u);
+  }catch(e){}
+}
+
 /* ============================================================ DASHBOARD */
 
 /* Dashboard shortcut to the Video Tutorials (presentation only) */
@@ -1661,6 +1759,7 @@ function dashTutorialCard(){
   </div>`;
 }
 function viewDashboard(){
+  if(isEasy()) return viewEasyHome();
   const totalSavings = activeMembers().reduce((s,m)=>s+memberSavingsBalance(m.id),0);
   const activeLoans = DB.loans.filter(l=>l.status!=='Closed');
   const totalLoanOut = activeLoans.reduce((s,l)=>s+loanOutstanding(l.id).principal,0);
@@ -1673,6 +1772,7 @@ function viewDashboard(){
   const iAndE = incomeExpenditure(fyStart(), todayStr());
 
   let html = `<div class="section-title"><h2>Dashboard</h2><span class="hint">${fmtDate(todayStr())}</span></div>`;
+  html += easyModeCard();
   html += dashTutorialCard();
   if(DB.settings.demoDataLoaded){
     html += `<div class="card"><span class="badge amber">DEMO DATA IN APP</span> &nbsp;<span class="hint">Sample records are loaded so you can explore the app. They're tagged internally and never mixed with real figures.</span>
@@ -5345,6 +5445,318 @@ function integrityPopupMaybe(){
   }catch(e){ console.error('integrityPopupMaybe', e); }
 }
 
+
+/* ============================================================ DAILY ENTRIES UPLOAD (Excel / CSV)
+   One simple sheet for everyday entries — savings, withdrawals, loans given, repayments, fines, expenses,
+   bank deposits ... Each row is posted through the SAME central engine (postTxn) in date order, so Cash Book,
+   Bank Book, Ledger, Trial Balance, passbooks, Registers, Grading and Monthly Statements all build themselves.
+   Everything is checked first (a full dry run that is rolled back); posting is all-or-nothing. */
+const DE_HEADERS = ['Date','EntryType','MemberName','LoanRef','Amount','InterestAmount','Mode','Category','InterestRate','Instalments','Frequency','Purpose','Source','Narration'];
+const DE_TYPE_WORDS = {
+  Savings:['savings','saving','deposit','member savings','बचत','ਬੱਚਤ'],
+  Withdrawal:['withdrawal','savings withdrawal','withdraw','निकासी','ਨਿਕਾਸੀ'],
+  LoanGiven:['loan given','loan','new loan','loan disbursed','disbursement','ऋण','ऋण दिया','ਕਰਜ਼ਾ','ਕਰਜ਼ਾ ਦਿੱਤਾ'],
+  Repayment:['repayment','loan repayment','repay','instalment','installment','वापसी','ऋण वापसी','ਵਾਪਸੀ','ਕਰਜ਼ਾ ਵਾਪਸੀ'],
+  Fine:['fine','penalty','जुर्माना','ਜੁਰਮਾਨਾ'],
+  Expense:['expense','expenses','खर्च','ਖਰਚਾ'],
+  BankDeposit:['bank deposit','cash to bank','deposit in bank','बैंक जमा','ਬੈਂਕ ਜਮ੍ਹਾਂ'],
+  BankWithdrawal:['bank withdrawal','cash from bank','withdraw from bank','बैंक से निकासी','ਬੈਂਕ ਤੋਂ ਨਿਕਾਸੀ'],
+  BankInterest:['bank interest','interest from bank','बैंक ब्याज','ਬੈਂਕ ਵਿਆਜ'],
+  Donation:['donation','grant','दान','ਦਾਨ'],
+  OtherIncome:['other income','income','अन्य आय','ਹੋਰ ਆਮਦਨ'],
+  Attendance:['attendance','present','उपस्थिति','ਹਾਜ਼ਰੀ'],
+  CIFReceived:['cif received','cif','cif receipt','community investment fund','सीआईएफ प्राप्त','सीआईएफ','ਸੀ.ਆਈ.ਐਫ਼. ਪ੍ਰਾਪਤ','ਸੀ.ਆਈ.ਐਫ਼.'],
+  CIFRepayment:['cif repayment','cif repay','cif returned','सीआईएफ वापसी','ਸੀ.ਆਈ.ਐਫ਼. ਵਾਪਸੀ'],
+  RFReceived:['rf received','rf','revolving fund','revolving fund received','rf receipt','आरएफ','रिवॉल्विंग फंड','ਆਰ.ਐਫ਼.','ਘੁੰਮਦਾ ਫੰਡ']
+};
+const DE_ORDER = {Savings:1,Repayment:2,Fine:3,Donation:4,OtherIncome:5,BankInterest:6,BankWithdrawal:7,Attendance:8,CIFReceived:4,RFReceived:4,Withdrawal:10,LoanGiven:11,Expense:12,CIFRepayment:12,BankDeposit:13};
+const DE_MEMBER_TYPES = ['Savings','Withdrawal','LoanGiven','Repayment','Fine','Attendance'];
+const DE_MEETING_TYPES = ['Savings','Withdrawal','LoanGiven','Repayment','Fine','Expense','Attendance'];
+function deNormType(s){ const k=(s||'').trim().toLowerCase().replace(/\s+/g,' '); if(!k) return ''; for(const t in DE_TYPE_WORDS){ if(DE_TYPE_WORDS[t].includes(k)) return t; } return ''; }
+function deParseDate(s){
+  s=(s||'').trim(); if(!s) return '';
+  let m = s.match(/^(\d{4})[-\/.](\d{1,2})[-\/.](\d{1,2})$/); let y,mo,d;
+  if(m){ y=+m[1]; mo=+m[2]; d=+m[3]; }
+  else if((m = s.match(/^(\d{1,2})[-\/.](\d{1,2})[-\/.](\d{2,4})$/))){ d=+m[1]; mo=+m[2]; y=+m[3]; if(y<100) y+=2000; }
+  else if((m = s.match(/^(\d{1,2})[-\/ ]([A-Za-z]{3})[A-Za-z]*[-\/ ,]+(\d{2,4})$/))){ const mn=['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'].indexOf(m[2].toLowerCase()); if(mn<0) return ''; d=+m[1]; mo=mn+1; y=+m[3]; if(y<100) y+=2000; }
+  else return '';
+  if(mo<1||mo>12||d<1||d>31) return '';
+  const iso = y+'-'+String(mo).padStart(2,'0')+'-'+String(d).padStart(2,'0');
+  const dt = new Date(iso+'T00:00:00'); if(isNaN(dt.getTime()) || dt.getDate()!==d) return '';
+  return iso;
+}
+function deParseAmt(s){ s=String(s==null?'':s).replace(/[₹,\s]|rs\.?/gi,''); if(s==='') return null; const n=Number(s); return isFinite(n)?Math.round(n*100)/100:NaN; }
+function deMode(s){ const k=(s||'').trim().toLowerCase(); if(!k||/^(cash|नकद|ਨਕਦ)$/.test(k)) return 'CASH'; if(/bank|upi|online|gpay|phonepe|paytm|neft|imps|बैंक|ਬੈਂਕ/.test(k)) return 'BANK'; return null; }
+function deFindMember(o){
+  const id=(o.MemberID||'').trim();
+  if(id){ const m=DB.members.find(x=>x.id===id); return m?{m}:{err:'Member ID "'+id+'" not found.'}; }
+  const nm=(o.MemberName||'').trim().toLowerCase().replace(/\s+/g,' ');
+  if(!nm) return {err:'MemberName is needed for this entry type.'};
+  const hit=DB.members.filter(x=>(x.name||'').trim().toLowerCase().replace(/\s+/g,' ')===nm);
+  if(hit.length===1) return {m:hit[0]};
+  if(hit.length>1) return {err:'Two members are named "'+o.MemberName+'" — add a MemberID column to tell them apart.'};
+  return {err:'Member "'+o.MemberName+'" not found — spell it exactly as in the Members list.'};
+}
+function deHash(s){ let h=5381; for(let i=0;i<s.length;i++){ h=((h<<5)+h+s.charCodeAt(i))|0; } return String(h>>>0)+':'+s.length; }
+function deRun(rows, opts, commit){
+  const snap = JSON.stringify(DB);
+  const res = {errors:[], warnings:[], byType:{}, byDate:{}, posted:0, meetings:0, rowsRead:0, newLoans:0, totals:{in:0,out:0}};
+  const err=(row,msg)=>res.errors.push({row,msg}), warn=(row,msg)=>res.warnings.push({row,msg});
+  try{
+    const today = todayStr();
+    const ents = [];
+    rows.forEach((o,i)=>{
+      const row = i+2;
+      if(!Object.values(o).some(v=>String(v||'').trim()!=='')) return;
+      if(/^#/.test((o.Date||'').trim())) return;
+      res.rowsRead++;
+      const e = {row, o, errors:[]};
+      e.date = deParseDate(o.Date); if(!e.date) e.errors.push('Date "'+(o.Date||'')+'" is not valid — write it like 05-10-2026 (day-month-year).'); else if(e.date>today) e.errors.push('Date is in the future.');
+      e.type = deNormType(o.EntryType); if(!e.type) e.errors.push('EntryType "'+(o.EntryType||'')+'" is not recognised — see the EntryTypes sheet.');
+      e.amount = deParseAmt(o.Amount); e.interest = deParseAmt(o.InterestAmount);
+      if(Number.isNaN(e.amount)) e.errors.push('Amount is not a number.'); if(Number.isNaN(e.interest)) e.errors.push('InterestAmount is not a number.');
+      e.mode = deMode(o.Mode); if(e.mode===null) e.errors.push('Mode "'+o.Mode+'" is not recognised — write Cash or Bank.');
+      if(e.type && e.type!=='Attendance'){
+        const a = e.amount||0, ia = e.interest||0;
+        if(e.type==='Repayment'||e.type==='CIFRepayment'){ if(a<0||ia<0) e.errors.push('Amounts cannot be negative.'); else if(a<=0 && ia<=0) e.errors.push('Enter the principal in Amount and/or the interest in InterestAmount.'); }
+        else if(!(a>0)) e.errors.push('Amount must be more than zero.');
+      }
+      if(e.type && DE_MEMBER_TYPES.includes(e.type)){ const f=deFindMember(o); if(f.err) e.errors.push(f.err); else e.member=f.m; }
+      if(e.member && e.type!=='Repayment' && e.member.status!=='Active') e.errors.push(e.member.name+' is not an Active member.');
+      if((e.type==='CIFReceived'||e.type==='RFReceived') && !(o.Source||'').trim()) e.errors.push('Source is needed — who gave the money (for example the VO / CLF name).');
+      e.order = DE_ORDER[e.type]||99;
+      if(e.errors.length) e.errors.forEach(m=>err(row,m));
+      ents.push(e);
+    });
+    // possible duplicates (warnings only)
+    const seen = {};
+    ents.filter(e=>!e.errors.length).forEach(e=>{
+      const k=[e.date,e.type,e.member?e.member.id:'',e.amount,e.interest||0,(e.o.LoanRef||'')].join('|');
+      if(seen[k]) warn(e.row,'Looks identical to row '+seen[k]+' (same date, type, member and amount).'); else seen[k]=e.row;
+      if(e.member && ['Savings','Withdrawal','Fine'].includes(e.type)){
+        const tt = {Savings:'Savings',Withdrawal:'Savings Withdrawal',Fine:'Fine'}[e.type];
+        if(DB.transactions.some(t=>!t.reversed&&!t.reversalOf&&t.date===e.date&&t.type===tt&&t.memberId===e.member.id&&Math.abs(t.amount-e.amount)<0.005)) warn(e.row,'The app already has the same '+tt+' for '+e.member.name+' on this date.');
+      }
+    });
+    // post date by date (cash in before cash out within a day)
+    const good = ents.filter(e=>!e.errors.length).sort((a,b)=> a.date<b.date?-1:a.date>b.date?1:(a.order-b.order||a.row-b.row));
+    const refMap = {};
+    const dates = [...new Set(good.map(e=>e.date))];
+    dates.forEach(date=>{
+      const day = good.filter(e=>e.date===date);
+      const meetingRows = day.filter(e=>DE_MEETING_TYPES.includes(e.type));
+      const existingMeeting = DB.meetings.some(m=>m.date===date);
+      let meetingId = '';
+      if(opts.makeMeetings && meetingRows.length){ if(existingMeeting) warn(meetingRows[0].row,'A meeting is already recorded on '+fmtDate(date)+' — entries are posted but no second meeting record is made.'); else meetingId = nextId('MTG'); }
+      const tot = {savings:0,principal:0,interest:0,newLoans:0,expenses:0,fines:0,withdrawals:0};
+      const presentSet = new Set(); const attendanceExplicit = day.some(e=>e.type==='Attendance');
+      const touchedLoans = new Set();
+      day.forEach(e=>{
+        const rowSnap = {txn:DB.transactions.length, aud:DB.auditLog.length, loans:DB.loans.length, seq:DB.seq, cats:DB.expenseCategories.length, cif:DB.cif.length, rf:DB.revolvingFund.length};
+        try{
+          const mid = DE_MEETING_TYPES.includes(e.type) ? meetingId : '';
+          const nm = (e.o.Narration||'').trim(); const tag = nm ? (' — '+nm) : '';
+          const m = e.member; const amt = e.amount||0;
+          const bump = (k,v)=>{ res.byType[k]=res.byType[k]||{n:0,amt:0}; res.byType[k].n++; res.byType[k].amt+=v; };
+          const d = res.byDate[date] = res.byDate[date]||{n:0,inn:0,out:0};
+          const modeLbl = e.mode==='BANK'?' (Bank)':'';
+          switch(e.type){
+            case 'Savings': postTxn({date,type:'Savings',debit:e.mode,credit:'MEMBER_SAVINGS',amount:amt,memberId:m.id,meetingId:mid,narration:'Savings — '+m.name+modeLbl+tag}); tot.savings+=amt; d.inn+=amt; bump('Savings',amt); presentSet.add(m.id); break;
+            case 'Withdrawal': {
+              const bal = memberSavingsBalance(m.id, date);
+              if(amt>bal+0.005) throw new Error(m.name+'\'s withdrawal '+rupee(amt)+' is more than her savings balance on that date ('+rupee(bal)+').');
+              postTxn({date,type:'Savings Withdrawal',debit:'MEMBER_SAVINGS',credit:e.mode,amount:amt,memberId:m.id,meetingId:mid,narration:'Savings withdrawal — '+m.name+modeLbl+tag}); tot.withdrawals+=amt; d.out+=amt; bump('Withdrawal',amt); presentSet.add(m.id); break; }
+            case 'LoanGiven': {
+              const rate = deParseAmt(e.o.InterestRate), inst = parseInt(e.o.Instalments,10);
+              if(rate===null||Number.isNaN(rate)||rate<0) throw new Error('InterestRate is needed for a loan (write 0 if there is no interest).');
+              if(!(inst>=1&&inst<=120)) throw new Error('Instalments must be a number from 1 to 120.');
+              let freq = (e.o.Frequency||'Monthly').trim(); freq = ['Weekly','Fortnightly','Monthly'].find(f=>f.toLowerCase()===freq.toLowerCase())||''; if(!freq) throw new Error('Frequency must be Weekly, Fortnightly or Monthly.');
+              const ref=(e.o.LoanRef||'').trim();
+              if(ref && (DB.loans.some(l=>l.sheetRef===ref)||refMap[ref])) throw new Error('LoanRef "'+ref+'" is already used for another loan.');
+              const loan = {id:nextId('LOAN'), memberId:m.id, purpose:(e.o.Purpose||'').trim()||'Not stated', sanctionDate:date, disbursementDate:date, mode:e.mode, principal:amt, interestRate:rate, instalments:inst, frequency:freq, interestMethod:'reducing', status:'Active', nextDueDate:addPeriod(date,1,freq), sheetRef:ref};
+              postTxn({date,type:'Disbursement',debit:'MEMBER_LOANS',credit:e.mode,amount:amt,memberId:m.id,loanId:loan.id,meetingId:mid,narration:'Loan disbursed — '+m.name+modeLbl+tag});
+              DB.loans.push(loan); if(ref) refMap[ref]=loan.id; logAudit('LOAN_SANCTION', loan.id+' sanctioned & disbursed for '+m.name+' — '+rupee(amt)+' (Daily Entries upload)');
+              tot.newLoans+=amt; d.out+=amt; res.newLoans++; bump('Loan Given',amt); presentSet.add(m.id); break; }
+            case 'Repayment': {
+              const ref=(e.o.LoanRef||'').trim(); let loan=null;
+              if(ref){ loan = DB.loans.find(l=>l.id===(refMap[ref]||'')) || DB.loans.find(l=>l.sheetRef===ref || l.id===ref); if(!loan) throw new Error('LoanRef "'+ref+'" not found — it must match a Loan Given row (this or an earlier upload).'); }
+              else { const act = DB.loans.filter(l=>l.memberId===m.id && l.status!=='Closed' && l.disbursementDate<=date); if(act.length===1) loan=act[0]; else throw new Error(act.length? (m.name+' has '+act.length+' active loans — write the LoanRef.') : (m.name+' has no active loan on this date.')); }
+              if(loan.memberId!==m.id) throw new Error('Loan '+(ref||loan.id)+' belongs to '+memberName(loan.memberId)+', not '+m.name+'.');
+              if(date<loan.disbursementDate) throw new Error('Repayment is dated before the loan was given ('+fmtDate(loan.disbursementDate)+').');
+              const out = loanOutstandingAsOf(loan.id, date);
+              if(amt>out+0.005) throw new Error('Principal '+rupee(amt)+' is more than the loan balance on that date ('+rupee(out)+').');
+              const ia = e.interest||0;
+              if(amt>0) postTxn({date,type:'Loan Repayment',debit:e.mode,credit:'MEMBER_LOANS',amount:amt,memberId:m.id,loanId:loan.id,meetingId:mid,narration:'Principal repayment — '+m.name+' ('+loan.id+')'+modeLbl+tag});
+              if(ia>0) postTxn({date,type:'Interest Received',debit:e.mode,credit:'INTEREST_INCOME',amount:ia,memberId:m.id,loanId:loan.id,meetingId:mid,narration:'Interest received — '+m.name+' ('+loan.id+')'+modeLbl+tag});
+              tot.principal+=amt; tot.interest+=ia; d.inn+=amt+ia; touchedLoans.add(loan.id); bump('Repayment',amt+ia); presentSet.add(m.id); break; }
+            case 'CIFReceived': {
+              const rate = deParseAmt(e.o.InterestRate); if(rate===null||Number.isNaN(rate)||rate<0) throw new Error('InterestRate is needed for CIF (write 0 if there is none).');
+              let per = parseInt(e.o.Instalments,10); if(!(per>=1)) per = 36;
+              let freq = (e.o.Frequency||'Monthly').trim(); freq = ['Weekly','Fortnightly','Monthly'].find(f=>f.toLowerCase()===freq.toLowerCase())||''; if(!freq) throw new Error('Frequency must be Weekly, Fortnightly or Monthly.');
+              const ref=(e.o.LoanRef||'').trim(); if(ref && (DB.cif.some(x=>x.sheetRef===ref)||refMap['CIF:'+ref])) throw new Error('Ref "'+ref+'" is already used for another CIF.');
+              const c = {id:nextId('CIF'), date, source:(e.o.Source||'').trim(), amount:amt, rate, period:per, interestMethod:'reducing', frequency:freq, bank:e.mode, status:'Active', sheetRef:ref};
+              postTxn({date,type:'CIF Receipt',debit:e.mode,credit:'CIF',amount:amt,cifId:c.id,narration:'CIF received from '+c.source+' ('+c.id+')'+tag});
+              DB.cif.push(c); if(ref) refMap['CIF:'+ref]=c.id; logAudit('CIF_RECEIVED', c.id+' received from '+c.source+' — '+rupee(amt)+' (Daily Entries upload)');
+              d.inn+=amt; res.newCIF=(res.newCIF||0)+1; bump('CIF Received',amt); break; }
+            case 'CIFRepayment': {
+              const ref=(e.o.LoanRef||'').trim(); let c=null;
+              if(ref){ c = DB.cif.find(x=>x.id===(refMap['CIF:'+ref]||'')) || DB.cif.find(x=>x.sheetRef===ref || x.id===ref); if(!c) throw new Error('Ref "'+ref+'" not found — it must match a CIF Received row (this or an earlier upload) or the CIF ID.'); }
+              else { const act = DB.cif.filter(x=>x.status!=='Closed' && x.date<=date); if(act.length===1) c=act[0]; else throw new Error(act.length ? ('There are '+act.length+' active CIF tranches — write the Ref (or CIF ID) in the LoanRef column.') : 'There is no active CIF on this date.'); }
+              if(date<c.date) throw new Error('Repayment is dated before the CIF was received ('+fmtDate(c.date)+').');
+              const pr = amt, ia = e.interest||0; const out = Math.max(0, accountBalance('CIF',{cifId:c.id, upToDate:date}));
+              if(pr>out+0.5) throw new Error('Principal '+rupee(pr)+' is more than the CIF balance on that date ('+rupee(out)+').');
+              if(pr>0) postTxn({date,type:'CIF Repayment',debit:'CIF',credit:e.mode,amount:pr,cifId:c.id,narration:'Principal repaid — '+c.id+tag});
+              if(ia>0) postTxn({date,type:'CIF Interest',debit:'INTEREST_EXPENSE',credit:e.mode,amount:ia,cifId:c.id,narration:'Interest paid — '+c.id+tag});
+              if(cifTrancheOutstanding(c.id)<=0.5) c.status='Closed';
+              d.out+=pr+ia; bump('CIF Repayment',pr+ia); break; }
+            case 'RFReceived': {
+              const rate = deParseAmt(e.o.InterestRate)||0; const src=(e.o.Source||'').trim();
+              postTxn({date,type:'Revolving Fund Receipt',debit:e.mode,credit:'REVOLVING_FUND',amount:amt,narration:'Revolving Fund received from '+src+tag});
+              DB.revolvingFund.push({date, source:src, amount:amt, rate, period:60, bank:e.mode}); d.inn+=amt; bump('RF Received',amt); break; }
+            case 'Fine': postTxn({date,type:'Fine',debit:e.mode,credit:'FINE_INCOME',amount:amt,memberId:m.id,meetingId:mid,narration:'Fine/penalty — '+m.name+modeLbl+tag}); tot.fines+=amt; d.inn+=amt; bump('Fine',amt); presentSet.add(m.id); break;
+            case 'Attendance': presentSet.add(m.id); bump('Attendance',0); break;
+            case 'Expense': {
+              let cat=(e.o.Category||'').trim(); if(!cat) throw new Error('Category is needed for an expense (for example Stationery, Refreshments, Travel).');
+              const found = DB.expenseCategories.find(c=>c.toLowerCase()===cat.toLowerCase()); if(found) cat=found; else { DB.expenseCategories.push(cat); warn(e.row,'New expense category "'+cat+'" was added.'); }
+              postTxn({date,type:'Expense',debit:'EXP_'+cat,credit:e.mode,amount:amt,meetingId:mid,narration:'Expense — '+cat+modeLbl+tag}); tot.expenses+=amt; d.out+=amt; bump('Expense',amt); break; }
+            case 'BankDeposit': postTxn({date,type:'Bank Deposit',debit:'BANK',credit:'CASH',amount:amt,narration:'Cash deposited in bank'+tag}); bump('Bank Deposit',amt); break;
+            case 'BankWithdrawal': postTxn({date,type:'Bank Withdrawal',debit:'CASH',credit:'BANK',amount:amt,narration:'Cash withdrawn from bank'+tag}); bump('Bank Withdrawal',amt); break;
+            case 'BankInterest': postTxn({date,type:'Bank Interest',debit:'BANK',credit:'BANK_INTEREST',amount:amt,narration:'Interest credited by bank'+tag}); d.inn+=amt; bump('Bank Interest',amt); break;
+            case 'Donation': postTxn({date,type:'Donation',debit:e.mode,credit:'DONATION_INCOME',amount:amt,narration:'Donation received'+modeLbl+tag}); d.inn+=amt; bump('Donation',amt); break;
+            case 'OtherIncome': postTxn({date,type:'Other Income',debit:e.mode,credit:'OTHER_INCOME',amount:amt,narration:'Other income'+modeLbl+tag}); d.inn+=amt; bump('Other Income',amt); break;
+          }
+          d.n++; res.posted += (e.type==='Attendance'?0:1);
+        }catch(ex){
+          DB.transactions.length=rowSnap.txn; DB.seq=rowSnap.seq; DB.expenseCategories.length=rowSnap.cats;
+          while(DB.loans.length>rowSnap.loans) DB.loans.pop(); while(DB.cif.length>rowSnap.cif) DB.cif.pop(); while(DB.revolvingFund.length>rowSnap.rf) DB.revolvingFund.pop();
+          err(e.row, ex.message);
+        }
+      });
+      touchedLoans.forEach(id=>{ const loan=DB.loans.find(l=>l.id===id); if(!loan) return; if(loanEligibleForClosure(loan)){ loan.status='Closed'; loan.nextDueDate=''; logAudit('CLOSE_LOAN', loan.id+' marked closed (fully repaid) — Daily Entries upload'); } else { const nxt=generateLoanSchedule(loan.id, date).find(s=>s.status!=='Paid'); loan.nextDueDate = nxt?nxt.dueDate:''; } });
+      if(meetingId){
+        const act = activeMembers();
+        const ids = attendanceExplicit ? [...presentSet] : [...presentSet];
+        const names = ids.map(memberName).join(', ') || '—';
+        const absent = act.filter(m=>!ids.includes(m.id));
+        DB.meetings.push({id:meetingId, date, place:'Uploaded from Excel', totalMembers:act.length, present:ids.length, presentIds:ids, absentIds:absent.map(m=>m.id),
+          totals:tot, actualReceived: tot.savings+tot.principal+tot.interest+tot.fines, mode:'Cash', closingCash:accountBalance('CASH',{upToDate:date}),
+          minutes:[{topic:'Attendance',discussion:'Entered through the Daily Entries sheet. Present ('+ids.length+'): '+names+'. '+(attendanceExplicit?'Attendance rows were supplied in the sheet.':'Members who had an entry that day are shown as present — correct this if needed.')}],
+          enterprise:null, nextMeetingDate:'', bankDeposit:null, postedBy:DB.settings.currentUserName, postedAt:nowStamp(), imported:true});
+        res.meetings++;
+      }
+    });
+    Object.values(res.byDate).forEach(d=>{ res.totals.in+=d.inn; res.totals.out+=d.out; });
+    const tb = generateTrialBalance(); res.tbDiff = tb.diff;
+    if(commit && !res.errors.length){
+      logAudit('DAILY_ENTRIES_UPLOAD', res.posted+' entry(ies) posted from the Daily Entries sheet ('+dates.length+' date(s), '+res.meetings+' meeting record(s))');
+      res.committed = true;
+    }
+  }catch(ex){ res.errors.push({row:0,msg:'Unexpected problem: '+ex.message}); }
+  if(!res.committed){ DB = JSON.parse(snap); }   // dry run, or any error: nothing is kept
+  return res;
+}
+function deUI(){ if(!window.__deUI) window.__deUI = {rows:null, text:'', fileName:'', res:null, makeMeetings:true, allowDup:false, done:null}; return window.__deUI; }
+function deTemplateSheets(){
+  const S=[['2026-10-05','Savings','Sunita Devi','','200','','Cash','','','','','','Monthly savings'],
+   ['2026-10-05','Savings','Meena Kumari','','200','','Cash','','','','','',''],
+   ['2026-10-05','Fine','Meena Kumari','','20','','Cash','','','','','','Late coming'],
+   ['2026-10-05','Loan Given','Sunita Devi','L1','10000','','Cash','','12','10','Monthly','Dairy',''],
+   ['2026-10-05','Expense','','','150','','Cash','Stationery','','','','','Register and pens'],
+   ['2026-10-05','Bank Deposit','','','3000','','Bank','','','','','','Cash taken to bank'],
+   ['2026-11-05','Savings','Sunita Devi','','200','','Cash','','','','','',''],
+   ['2026-11-05','Repayment','Sunita Devi','L1','1000','100','Cash','','','','','','First instalment'],
+   ['2026-11-05','Withdrawal','Meena Kumari','','100','','Cash','','','','','','Emergency'],
+   ['2026-11-30','Bank Interest','','','45','','Bank','','','','','','Interest in passbook']];
+  S.forEach(r=>r.splice(12,0,''));
+  S.push(['2026-10-10','CIF Received','','C1','50000','','Bank','','12','24','Monthly','','Rampur VO','CIF from VO'],['2026-10-12','RF Received','','','30000','','Bank','','0','','','','Rampur CLF','Revolving Fund'],['2026-11-10','CIF Repayment','','C1','2000','500','Bank','','','','','','','First CIF instalment']);
+  const types=[['Savings','Money a member saves','Date, MemberName, Amount, Mode'],
+   ['Withdrawal','Member takes out her savings','Date, MemberName, Amount, Mode'],
+   ['Loan Given','New loan to a member','Date, MemberName, Amount, InterestRate (yearly %), Instalments, Frequency, Purpose, LoanRef (your own short name, e.g. L1), Mode'],
+   ['Repayment','Member pays back a loan','Date, MemberName, Amount (principal), InterestAmount, LoanRef (needed only if she has more than one loan), Mode'],
+   ['Fine','Fine / penalty from a member','Date, MemberName, Amount, Mode'],
+   ['Expense','Money spent by the group','Date, Amount, Category (e.g. Stationery), Mode, Narration'],
+   ['Bank Deposit','Cash taken to the bank','Date, Amount'],['Bank Withdrawal','Cash taken out of the bank','Date, Amount'],
+   ['Bank Interest','Interest the bank added','Date, Amount'],['Donation','Donation / grant received','Date, Amount, Mode'],
+   ['Other Income','Any other income','Date, Amount, Mode'],['Attendance','Member was present (optional)','Date, MemberName'],
+   ['CIF Received','CIF money received from VO/CLF','Date, Amount, Mode, Source (who gave it), InterestRate, Instalments, Frequency, LoanRef (your own short name for this CIF, e.g. C1)'],
+   ['CIF Repayment','Paying back a CIF','Date, Amount (principal), InterestAmount, Mode, LoanRef (the CIF name; needed only if more than one CIF is running)'],
+   ['RF Received','Revolving Fund received','Date, Amount, Mode, Source (who gave it), InterestRate (usually 0)']];
+  const steps=[['1','Fill one row for every entry. Dates like 05-10-2026 (day-month-year) are fine. Rows can be in any order — the app posts them date by date.'],
+   ['2','MemberName must be spelled exactly as in the Members list. Add the members first (Members screen or Bulk Data Import).'],
+   ['3','Mode is Cash or Bank (UPI counts as Bank). Leave it blank for Cash.'],
+   ['4','Save As CSV (Comma delimited) from Excel, then open Daily Entries Upload in the app and choose the file.'],
+   ['5','The app first CHECKS everything and shows each problem with its row number. Nothing is saved until every row is correct and you press Post.'],
+   ['6','After posting, Cash Book, Bank Book, Ledger, Trial Balance, member passbooks, Registers, Grading and Monthly Statements are all ready — nothing else to enter.'],
+   ['Hindi','हर प्रविष्टि के लिए एक पंक्ति भरें; तारीख 05-10-2026 (दिन-माह-वर्ष) लिखें; सदस्य का नाम सूची जैसा ही लिखें; एक्सेल से CSV में सेव करें और ऐप में "Daily Entries Upload" से फ़ाइल चुनें। ऐप पहले सब जाँचता है, सब सही होने पर ही पोस्ट होता है।'],
+   ['Punjabi','ਹਰ ਐਂਟਰੀ ਲਈ ਇੱਕ ਕਤਾਰ ਭਰੋ; ਮਿਤੀ 05-10-2026 (ਦਿਨ-ਮਹੀਨਾ-ਸਾਲ) ਲਿਖੋ; ਮੈਂਬਰ ਦਾ ਨਾਮ ਸੂਚੀ ਵਾਂਗ ਹੀ ਲਿਖੋ; ਐਕਸਲ ਤੋਂ CSV ਵਿੱਚ ਸੇਵ ਕਰੋ ਅਤੇ ਐਪ ਵਿੱਚ "Daily Entries Upload" ਤੋਂ ਫ਼ਾਈਲ ਚੁਣੋ। ਐਪ ਪਹਿਲਾਂ ਸਭ ਜਾਂਚਦੀ ਹੈ, ਸਭ ਸਹੀ ਹੋਣ ਤੇ ਹੀ ਪੋਸਟ ਹੁੰਦਾ ਹੈ।']];
+  return [{name:'Instructions',headers:['Step','What to do'],rows:steps},{name:'Daily_Entries',headers:DE_HEADERS,rows:S},{name:'EntryTypes',headers:['EntryType','Meaning','Columns to fill'],rows:types}];
+}
+function downloadDailyEntriesTemplateExcel(){ downloadFile('SHG_Daily_Entries_Template.xls', importTemplatesToSpreadsheetXML(deTemplateSheets()), 'application/vnd.ms-excel'); }
+function downloadDailyEntriesTemplateCSV(){ const s=deTemplateSheets()[1]; downloadFile('SHG_Daily_Entries_Template.csv', '﻿'+toCSV(s.headers, s.rows), 'text/csv'); }
+function deFile(){
+  const inp=document.getElementById('deFile'); const u=deUI();
+  if(!inp||!inp.files.length){ flash('error','Choose a CSV file first.'); render(); return; }
+  const rd=new FileReader();
+  rd.onload=e=>{
+    let text=String(e.target.result||'').replace(/^﻿/,'');
+    if(/^<\?xml|^<Workbook/i.test(text.trim())){ u.res={errors:[{row:0,msg:'This is an Excel .xls file. Please open it in Excel and use File → Save As → CSV (Comma delimited), then choose that CSV file.'}],warnings:[],byType:{},byDate:{},posted:0}; u.rows=null; render(); return; }
+    // some Indian-locale Excel versions save with ';' — convert when there is no comma in the header line
+    const first=text.split(/\r?\n/)[0]||''; if(first.indexOf(',')<0 && first.indexOf(';')>=0) text=text.split(/\r?\n/).map(l=>l.replace(/;/g,',')).join('\n');
+    u.text=text; u.fileName=inp.files[0].name; u.done=null; u.allowDup=false;
+    const rows=csvRowsToObjects(parseCSV(text));
+    const missing=['Date','EntryType'].filter(h=>!(rows.length? (h in rows[0]) : false));
+    if(!rows.length||missing.length){ u.rows=null; u.res={errors:[{row:0,msg: !rows.length?'The file has no entries.':'The first row must contain the column names (Date, EntryType, MemberName, ...). Missing: '+missing.join(', ')+'. Use the template.'}],warnings:[],byType:{},byDate:{},posted:0}; render(); return; }
+    u.rows=rows; u.hash=deHash(text.trim());
+    u.dupFile = (DB.settings.dailyUploadHashes||[]).includes(u.hash);
+    u.res=deRun(rows,{makeMeetings:u.makeMeetings},false); render();
+  };
+  rd.readAsText(inp.files[0]);
+}
+function deToggleMeetings(v){ const u=deUI(); u.makeMeetings=!!v; if(u.rows) u.res=deRun(u.rows,{makeMeetings:u.makeMeetings},false); render(); }
+function dePost(){
+  const u=deUI(); if(!u.rows||!u.res||u.res.errors.length) return;
+  if(u.dupFile && !u.allowDup){ flash('error','This same file was already posted before. Tick the box to confirm you really want to post it again.'); render(); return; }
+  const r=deRun(u.rows,{makeMeetings:u.makeMeetings},true);
+  if(!r.committed){ u.res=r; flash('error','Nothing was posted — please fix the problems listed.'); render(); return; }
+  DB.settings.dailyUploadHashes = (DB.settings.dailyUploadHashes||[]).concat([u.hash]).slice(-50);
+  saveDB();
+  u.done = r; u.rows=null; u.res=null; u.text='';
+  flash('ok', r.posted+' entries posted date-wise. Books and statements are ready.'); render();
+}
+function viewDailyEntries(){
+  const u=deUI(); const r=u.res;
+  let html=`<div class="section-title"><h2>Daily Entries Upload (Excel / CSV)</h2></div>`;
+  html+=`<div class="msg info">Fill ONE simple sheet with every entry — savings, repayments, loans given, fines, expenses, bank deposits — and upload it. The app checks every row first, then posts them <b>date by date</b> through the normal accounting engine. Cash Book, Bank Book, Ledger, Trial Balance, member passbooks, Registers, Grading and Monthly Statements then build themselves.</div>`;
+  html+=`<div class="card"><h3>Step 1 — Download the sheet</h3><div class="row"><button class="btn" onclick="downloadDailyEntriesTemplateExcel()">Download Excel sheet (with instructions)</button><button class="btn secondary" onclick="downloadDailyEntriesTemplateCSV()">Download CSV only</button></div>
+    <p class="hint">The Excel sheet has 3 tabs: Instructions, Daily_Entries (with example rows to replace) and EntryTypes. Members must already be in the app (Members screen or Bulk Data Import). For CIF and Revolving Fund rows, fill the Source column (who gave the money) and use LoanRef as your own short name for each CIF (for example C1) so its repayments can be linked.</p></div>`;
+  html+=`<div class="card"><h3>Step 2 — Upload your filled sheet</h3><p class="hint">In Excel use File → Save As → CSV (Comma delimited). Then choose that file here.</p>
+    <div class="row"><input type="file" id="deFile" accept=".csv,text/csv"><button class="btn" onclick="deFile()">Check my file</button></div>
+    <label style="display:flex;gap:8px;align-items:center;margin-top:10px;font-weight:normal"><input type="checkbox" ${u.makeMeetings?'checked':''} onchange="deToggleMeetings(this.checked)"> Also create a meeting record for each date that has savings / repayments (needed for Minutes, Attendance and Grading)</label></div>`;
+  if(u.done){
+    const d=u.done;
+    html+=`<div class="card" style="border-left:4px solid var(--green,#15803d)"><h3>✅ Posted</h3><p><b>${d.posted}</b> entries on <b>${Object.keys(d.byDate).length}</b> date(s); ${d.meetings} meeting record(s) created${d.newLoans?('; '+d.newLoans+' new loan(s)'):''}. Trial Balance difference: ${rupee(Math.abs(d.tbDiff||0))}.</p>
+      <div class="row"><button class="btn" onclick="go('cashbook')">Cash Book</button><button class="btn secondary" onclick="go('bankbook')">Bank Book</button><button class="btn secondary" onclick="go('trialbalance')">Trial Balance</button><button class="btn secondary" onclick="go('monthlystatements')">Monthly Statements</button><button class="btn secondary" onclick="go('registers')">Registers</button></div></div>`;
+  }
+  if(r){
+    const bad=r.errors.length;
+    html+=`<div class="card"><h3>Step 3 — Check result</h3>`;
+    if(u.fileName) html+=`<p class="hint">File: ${esc(u.fileName)} · ${r.rowsRead||0} row(s) read</p>`;
+    if(bad){ html+=`<div class="msg err"><b>${bad} problem(s) found. Nothing has been saved.</b> Correct these rows in Excel, save again and re-upload.</div>
+      ${tbl(['Row','Problem'], r.errors.slice(0,200).map(e=>[e.row||'—',esc(e.msg)]))}`; }
+    else {
+      html+=`<div class="msg ok"><b>All ${r.rowsRead} rows are correct.</b> Ready to post (the check was only a trial — nothing has been saved yet).</div>`;
+      html+=tbl(['Type','Entries','Amount'], Object.keys(r.byType).map(k=>[esc(k), r.byType[k].n, rightCell(rupee(r.byType[k].amt))]));
+      const ds=Object.keys(r.byDate).sort();
+      html+=`<details style="margin-top:8px"><summary>Date-wise summary (${ds.length} dates)</summary>${tbl(['Date','Entries','Money in','Money out'], ds.map(k=>[fmtDate(k),r.byDate[k].n,rightCell(rupee(r.byDate[k].inn)),rightCell(rupee(r.byDate[k].out))]))}</details>`;
+      if(u.dupFile) html+=`<div class="msg err" style="margin-top:8px">⚠ This exact file was posted before. <label style="font-weight:normal"><input type="checkbox" ${u.allowDup?'checked':''} onchange="deUI().allowDup=this.checked"> I really want to post it again</label></div>`;
+      html+=`<div class="row" style="margin-top:10px"><button class="btn" style="background:#15803d;font-size:16px" onclick="dePost()">Post ${r.posted} entries now</button></div>`;
+    }
+    if(r.warnings.length) html+=`<div class="msg info" style="margin-top:8px"><b>Please look at these (not errors):</b>${tbl(['Row','Note'], r.warnings.slice(0,100).map(e=>[e.row,esc(e.msg)]))}</div>`;
+    html+=`</div>`;
+  }
+  return html;
+}
+
 /* ============================================================ HEALTH CHECK */
 function daysSince(iso){ if(!iso) return null; const d=(Date.now()-new Date(iso).getTime())/86400000; return Math.floor(d); }
 function storageUsageKB(){ try{ return Math.round((JSON.stringify(DB).length)/1024); }catch(e){ return 0; } }
@@ -8748,6 +9160,8 @@ function viewHelpFeatures(){
     ['Official NABARD SHG Grading (Format 1 & 2)','SHG Grading also reproduces the official NABARD Fresh-Linkage (Format 1) and Repeat-Linkage (Format 2) grading proformas exactly — indicators, allotted marks, formulas and A/B/C/D grade bands — with its own Period From/To picker. Every figure shows "Basis"/"How this was calculated" so nothing is a black box, and CC Ops (interest servicing, overdrawing) auto-computes from your own Cash Credit ledger wherever possible.'],
     ['Difference Guard — No Entry Is Saved If It Creates a Difference','After every entry the app checks that the books still agree: the Trial Balance, the total of all member savings / member loans / CIF against the sum of the individual accounts, and that every entry is linked to its member, loan or CIF. If a NEW entry would create a difference it is NOT saved — nothing changes in your books — and a pop-up shows the reason in plain words. If a difference is already in your data (for example after a restore or import) a pop-up shows the reason with a Fix button, such as \'Fix: reverse entry V-00787\'. The Fix is an audit-trailed reversal, never a deletion, and the books are re-checked straight after. A bank statement balance that does not match the books shows a Fix button that opens Bank Reconciliation. Authorised excess repayments (with a reason) are still allowed and shown only as a warning.'],
     ['Video Tutorials, Field Hints and Punjabi / Hindi / English','Video Tutorials (left menu, or the card at the top of the Dashboard) has 9+ lessons in English, Hindi and Punjabi. Press \'Play video guide\' for an animated, narrated walkthrough with its own language buttons — it works offline. Your own recorded videos (YouTube, Google Drive or .mp4 links) can be added per lesson and language. Under every form field a grey tip shows what to fill with an example, and an orange warning appears at once if the value looks wrong (mobile not 10 digits, IFSC wrong, very large amount, interest rate above 36%, future date). Use the EN / हिं / ਪੰ buttons at the top to change the whole app\'s language. Hindi and Punjabi narration needs a Hindi/Punjabi voice installed on the phone; otherwise the written steps are shown.'],
+    ['Easy Mode, Read Aloud and Text Size','Easy Mode (Dashboard → Switch to Easy Mode) replaces the long menu with 8 big picture buttons — Hold a meeting, Members, Savings, Loans, Print statements, Learn by video, Save backup, Ask for help — in simple words, with bigger text and a plain-language summary of cash, bank, savings and loans. Press the orange 🔊 button on any screen to hear it read aloud (Hindi/Punjabi need that voice installed on the phone). Use A / A+ / A++ to change text size. Choose Show all menus at any time to return to the full app; nothing is removed.'],
+    ['Daily Entries Upload — Savings, Repayments, Loans, Expenses from One Excel Sheet','Daily Entries Upload (left menu → System) lets you enter a whole period\'s savings, withdrawals, loans given, repayments (principal and interest), fines, expenses, bank deposits, bank interest, donations, CIF received / CIF repayments and Revolving Fund received from ONE Excel sheet. Download the sheet, fill one row per entry (date like 05-10-2026, entry type, member name exactly as in the Members list, amount, Cash/Bank), save it as CSV and choose it. The app first CHECKS every row and lists each problem with its row number — nothing is saved until all rows are correct and you press Post. Then it posts date by date through the normal accounting engine (cash-in before cash-out each day, a withdrawal can never exceed the member\'s balance, a repayment can never exceed the loan balance, cash can never go negative) and can create a meeting record for each date. Cash Book, Bank Book, Ledger, Trial Balance, passbooks, Registers, Grading and Monthly Statements build themselves. The same file cannot be posted twice by mistake. Members must already be in the app; opening balances and old loans go through Bulk Data Import. Bank loans to the SHG (TL/CC) are entered on their own screen.'],
     ['Automatic Data Quality Checks','After every entry anywhere in the app, Data Quality Check runs automatically. Any critical (red) issue — a negative balance, a Trial Balance mismatch, a mismatched loan schedule — shows as a banner on every screen with a concrete suggested fix, until it is resolved.'],
     ['Cash Can Never Go Negative','The accounting engine itself refuses to post any entry that would take Cash in Hand below zero (except a reversal), so an accidental double-payment or an out-of-order entry is caught immediately, before it ever reaches the ledger.'],
     ['Reducing-Balance Interest Only (New Loans/CIF)','New Loan and new CIF forms now offer only the Reducing-Balance interest method, matching standard SHG/bank practice. Older "Flat"-tagged loans from a restored backup still calculate correctly for backward compatibility.'],
@@ -8906,6 +9320,13 @@ function aiAsk(qRaw){
     figures: aiT(['Lessons: set up profile, add members, import existing data, record a meeting, give a loan, CIF/RF, bank loan, month-end statements, backup, difference check.'],['पाठ: प्रोफ़ाइल, सदस्य, मौजूदा डेटा, बैठक, ऋण, सीआईएफ/आरएफ, बैंक ऋण, माह-अंत विवरण, बैकअप, अंतर जाँच।'],['ਪਾਠ: ਪ੍ਰੋਫ਼ਾਈਲ, ਮੈਂਬਰ, ਮੌਜੂਦਾ ਡਾਟਾ, ਮੀਟਿੰਗ, ਕਰਜ਼ਾ, ਸੀ.ਆਈ.ਐਫ਼./ਆਰ.ਐਫ਼., ਬੈਂਕ ਕਰਜ਼ਾ, ਮਹੀਨਾ-ਅੰਤ ਵਿਵਰਣ, ਬੈਕਅੱਪ, ਫ਼ਰਕ ਜਾਂਚ।']),
     evidence:[aiT('From this app\'s Video Tutorials page','इस ऐप के वीडियो ट्यूटोरियल पृष्ठ से','ਇਸ ਐਪ ਦੇ ਵੀਡੀਓ ਟਿਊਟੋਰੀਅਲ ਪੰਨੇ ਤੋਂ')],
     action: aiT('Open Video Tutorials.','वीडियो ट्यूटोरियल खोलें।','ਵੀਡੀਓ ਟਿਊਟੋਰੀਅਲ ਖੋਲ੍ਹੋ।'),
+    confidence: aiT('Instructions from this app\'s Help content — no figures are calculated','इस ऐप की सहायता सामग्री से निर्देश — कोई आँकड़ा गणना नहीं किया गया','ਇਸ ਐਪ ਦੀ ਸਹਾਇਤਾ ਸਮੱਗਰੀ ਤੋਂ ਨਿਰਦੇਸ਼ — ਕੋਈ ਅੰਕੜਾ ਗਣਨਾ ਨਹੀਂ ਕੀਤਾ ਗਿਆ')
+  });
+  if(has('daily entries','daily entry','upload entries','excel entries','date wise','datewise','upload savings','upload repayment','upload expenses','transaction upload','दैनिक प्रविष्टि','ਰੋਜ਼ਾਨਾ ਐਂਟਰੀ')) return Object.assign({}, base, {
+    answer: aiT('Daily Entries Upload (left menu → System) lets you enter a whole period\'s savings, withdrawals, loans given, repayments (principal and interest), fines, expenses, bank deposits, bank interest, donations, CIF received / CIF repayments and Revolving Fund received from ONE Excel sheet. Download the sheet, fill one row per entry (date like 05-10-2026, entry type, member name exactly as in the Members list, amount, Cash/Bank), save it as CSV and choose it. The app first CHECKS every row and lists each problem with its row number — nothing is saved until all rows are correct and you press Post. Then it posts date by date through the normal accounting engine (cash-in before cash-out each day, a withdrawal can never exceed the member\'s balance, a repayment can never exceed the loan balance, cash can never go negative) and can create a meeting record for each date. Cash Book, Bank Book, Ledger, Trial Balance, passbooks, Registers, Grading and Monthly Statements build themselves. The same file cannot be posted twice by mistake. Members must already be in the app; opening balances and old loans go through Bulk Data Import. Bank loans to the SHG (TL/CC) are entered on their own screen.','दैनिक प्रविष्टि अपलोड (बाएँ मेनू → System) से पूरे समय की बचत, निकासी, दिए गए ऋण, वापसी (मूलधन व ब्याज), जुर्माना, खर्च, बैंक जमा, बैंक ब्याज, दान, सीआईएफ प्राप्ति/वापसी और रिवॉल्विंग फंड एक ही एक्सेल शीट से दर्ज होते हैं। शीट डाउनलोड करें, हर प्रविष्टि की एक पंक्ति भरें (तारीख 05-10-2026, प्रविष्टि प्रकार, सदस्य का नाम सूची जैसा ही, राशि, नकद/बैंक), CSV में सेव करें और चुनें। ऐप पहले हर पंक्ति जाँचता है और पंक्ति संख्या के साथ गलती बताता है — सब सही होने और \'Post\' दबाने तक कुछ सेव नहीं होता। फिर तारीख-दर-तारीख सामान्य लेखा इंजन से पोस्ट होता है (हर दिन पहले नकद-आमद फिर नकद-खर्च; निकासी सदस्य के शेष से ज़्यादा नहीं; वापसी ऋण शेष से ज़्यादा नहीं; नकद ऋणात्मक नहीं) और हर तारीख का बैठक रिकॉर्ड भी बन सकता है। नकद बही, बैंक बही, खाता बही, ट्रायल बैलेंस, पासबुक, रजिस्टर, ग्रेडिंग और मासिक विवरण अपने-आप बन जाते हैं। वही फ़ाइल गलती से दो बार पोस्ट नहीं होती। सदस्य पहले से ऐप में होने चाहिए; शुरुआती शेष और पुराने ऋण Bulk Data Import से आते हैं।','ਰੋਜ਼ਾਨਾ ਐਂਟਰੀ ਅੱਪਲੋਡ (ਖੱਬਾ ਮੇਨੂ → System) ਨਾਲ ਪੂਰੇ ਸਮੇਂ ਦੀ ਬੱਚਤ, ਨਿਕਾਸੀ, ਦਿੱਤੇ ਕਰਜ਼ੇ, ਵਾਪਸੀ (ਮੂਲ ਤੇ ਵਿਆਜ), ਜੁਰਮਾਨਾ, ਖਰਚਾ, ਬੈਂਕ ਜਮ੍ਹਾਂ, ਬੈਂਕ ਵਿਆਜ, ਦਾਨ, ਸੀ.ਆਈ.ਐਫ਼. ਪ੍ਰਾਪਤੀ/ਵਾਪਸੀ ਤੇ ਘੁੰਮਦਾ ਫੰਡ ਇੱਕੋ ਐਕਸਲ ਸ਼ੀਟ ਤੋਂ ਦਰਜ ਹੁੰਦੇ ਹਨ। ਸ਼ੀਟ ਡਾਊਨਲੋਡ ਕਰੋ, ਹਰ ਐਂਟਰੀ ਦੀ ਇੱਕ ਕਤਾਰ ਭਰੋ (ਮਿਤੀ 05-10-2026, ਐਂਟਰੀ ਦੀ ਕਿਸਮ, ਮੈਂਬਰ ਦਾ ਨਾਮ ਸੂਚੀ ਵਾਂਗ, ਰਕਮ, ਨਕਦ/ਬੈਂਕ), CSV ਵਿੱਚ ਸੇਵ ਕਰੋ ਤੇ ਚੁਣੋ। ਐਪ ਪਹਿਲਾਂ ਹਰ ਕਤਾਰ ਜਾਂਚਦੀ ਹੈ ਤੇ ਕਤਾਰ ਨੰਬਰ ਸਮੇਤ ਗਲਤੀ ਦੱਸਦੀ ਹੈ — ਸਭ ਸਹੀ ਹੋਣ ਤੇ \'Post\' ਦਬਾਉਣ ਤੱਕ ਕੁਝ ਸੇਵ ਨਹੀਂ ਹੁੰਦਾ। ਫਿਰ ਮਿਤੀ-ਦਰ-ਮਿਤੀ ਆਮ ਲੇਖਾ ਇੰਜਣ ਰਾਹੀਂ ਪੋਸਟ ਹੁੰਦਾ ਹੈ ਅਤੇ ਹਰ ਮਿਤੀ ਦਾ ਮੀਟਿੰਗ ਰਿਕਾਰਡ ਵੀ ਬਣ ਸਕਦਾ ਹੈ। ਨਕਦ ਬਹੀ, ਬੈਂਕ ਬਹੀ, ਖਾਤਾ ਬਹੀ, ਟ੍ਰਾਇਲ ਬੈਲੈਂਸ, ਪਾਸਬੁੱਕ, ਰਜਿਸਟਰ, ਗ੍ਰੇਡਿੰਗ ਤੇ ਮਾਸਿਕ ਵਿਵਰਣ ਆਪਣੇ-ਆਪ ਬਣ ਜਾਂਦੇ ਹਨ। ਇੱਕੋ ਫ਼ਾਈਲ ਗਲਤੀ ਨਾਲ ਦੋ ਵਾਰ ਪੋਸਟ ਨਹੀਂ ਹੁੰਦੀ।'),
+    figures: aiT(['Entry types: Savings, Withdrawal, Loan Given, Repayment, Fine, Expense, Bank Deposit, Bank Withdrawal, Bank Interest, Donation, Other Income, CIF Received, CIF Repayment, RF Received, Attendance.'],['प्रविष्टि प्रकार: बचत, निकासी, ऋण दिया, वापसी, जुर्माना, खर्च, बैंक जमा, बैंक से निकासी, बैंक ब्याज, दान, अन्य आय, उपस्थिति।'],['ਐਂਟਰੀ ਦੀਆਂ ਕਿਸਮਾਂ: ਬੱਚਤ, ਨਿਕਾਸੀ, ਕਰਜ਼ਾ ਦਿੱਤਾ, ਵਾਪਸੀ, ਜੁਰਮਾਨਾ, ਖਰਚਾ, ਬੈਂਕ ਜਮ੍ਹਾਂ, ਬੈਂਕ ਤੋਂ ਨਿਕਾਸੀ, ਬੈਂਕ ਵਿਆਜ, ਦਾਨ, ਹੋਰ ਆਮਦਨ, ਹਾਜ਼ਰੀ।']),
+    evidence:[aiT('From this app\'s Daily Entries Upload screen','इस ऐप के Daily Entries Upload पृष्ठ से','ਇਸ ਐਪ ਦੇ Daily Entries Upload ਪੰਨੇ ਤੋਂ')],
+    action: aiT('Open Daily Entries Upload and download the Excel sheet.','Daily Entries Upload खोलें और एक्सेल शीट डाउनलोड करें।','Daily Entries Upload ਖੋਲ੍ਹੋ ਅਤੇ ਐਕਸਲ ਸ਼ੀਟ ਡਾਊਨਲੋਡ ਕਰੋ।'),
     confidence: aiT('Instructions from this app\'s Help content — no figures are calculated','इस ऐप की सहायता सामग्री से निर्देश — कोई आँकड़ा गणना नहीं किया गया','ਇਸ ਐਪ ਦੀ ਸਹਾਇਤਾ ਸਮੱਗਰੀ ਤੋਂ ਨਿਰਦੇਸ਼ — ਕੋਈ ਅੰਕੜਾ ਗਣਨਾ ਨਹੀਂ ਕੀਤਾ ਗਿਆ')
   });
   if(has('monthly statement','monthly member statement','consolidated monthly','print all members','print statement','मासिक विवरण','समेकित')) return Object.assign({}, base, {
@@ -9503,6 +9924,7 @@ function aiTrainingQuick(q){
 
 /* ============================================================ HELP ASSISTANT (offline, rule-based — not a live/connected AI) */
 const HELP_KB = [
+  {kw:['daily entries','daily entry','excel entries','upload entries','post date wise','date wise','datewise','savings sheet','upload savings','upload repayment','upload expenses','transaction upload','sheet for entries'], a:'Daily Entries Upload (left menu → System) lets you enter a whole period\'s savings, withdrawals, loans given, repayments (principal and interest), fines, expenses, bank deposits, bank interest, donations, CIF received / CIF repayments and Revolving Fund received from ONE Excel sheet. Download the sheet, fill one row per entry (date like 05-10-2026, entry type, member name exactly as in the Members list, amount, Cash/Bank), save it as CSV and choose it. The app first CHECKS every row and lists each problem with its row number — nothing is saved until all rows are correct and you press Post. Then it posts date by date through the normal accounting engine (cash-in before cash-out each day, a withdrawal can never exceed the member\'s balance, a repayment can never exceed the loan balance, cash can never go negative) and can create a meeting record for each date. Cash Book, Bank Book, Ledger, Trial Balance, passbooks, Registers, Grading and Monthly Statements build themselves. The same file cannot be posted twice by mistake. Members must already be in the app; opening balances and old loans go through Bulk Data Import. Bank loans to the SHG (TL/CC) are entered on their own screen.'},
   {kw:['entry not saved','not saved','entry rejected','fix button','difference guard','integrity','reason and fix','pop-up','popup'], a:'After every entry the app checks that the books still agree: the Trial Balance, the total of all member savings / member loans / CIF against the sum of the individual accounts, and that every entry is linked to its member, loan or CIF. If a NEW entry would create a difference it is NOT saved — nothing changes in your books — and a pop-up shows the reason in plain words. If a difference is already in your data (for example after a restore or import) a pop-up shows the reason with a Fix button, such as \'Fix: reverse entry V-00787\'. The Fix is an audit-trailed reversal, never a deletion, and the books are re-checked straight after. A bank statement balance that does not match the books shows a Fix button that opens Bank Reconciliation. Authorised excess repayments (with a reason) are still allowed and shown only as a warning.'},
   {kw:['video','tutorial','how to use','how to fill','hint','suggestion','punjabi','hindi language','language','what to fill','वीडियो','ਵੀਡੀਓ'], a:'Video Tutorials (left menu, or the card at the top of the Dashboard) has 9+ lessons in English, Hindi and Punjabi. Press \'Play video guide\' for an animated, narrated walkthrough with its own language buttons — it works offline. Your own recorded videos (YouTube, Google Drive or .mp4 links) can be added per lesson and language. Under every form field a grey tip shows what to fill with an example, and an orange warning appears at once if the value looks wrong (mobile not 10 digits, IFSC wrong, very large amount, interest rate above 36%, future date). Use the EN / हिं / ਪੰ buttons at the top to change the whole app\'s language. Hindi and Punjabi narration needs a Hindi/Punjabi voice installed on the phone; otherwise the written steps are shown.'},
   {kw:['upload','import','existing data','existing shg','already running','migrate','migration','excel','csv','template','bulk','opening savings','existing loan','old data','old records'], a:migrationHelpTextEN()},
