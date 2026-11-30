@@ -1,1132 +1,3 @@
-/* ============================================================ LOKOS READINESS & EXPORT */
-function viewLokos(){
-  let html = `<div class="section-title"><h2>LokOS Data Readiness & Export</h2></div>`;
-  html += `<div class="msg info">This app does not connect to any LokOS API — no official DAY-NRLM/LokOS API is assumed here. It prepares a validated, correctly formatted export (CSV) that can be submitted through whatever official upload mechanism your SRLM/DAY-NRLM authorises. Field names are configurable below if your state's format differs.</div>`;
-  const issues = runDataQuality();
-  const red = issues.filter(i=>i.sev==='red').length;
-  const status = red>0 ? 'RED — Upload Not Permitted' : (issues.length ? 'AMBER — Correction Recommended' : 'GREEN — Ready for Export');
-  const cls = red>0?'red':(issues.length?'amber':'green');
-  html += `<div class="card"><span class="dot ${cls}"></span><b>${status}</b></div>`;
-  html += `<div class="card"><h3>Validated Export</h3><p class="hint">Runs the Data Quality Check first — critical (red) issues must be acknowledged with an override before export, so invalid data is never exported unknowingly.</p>
-    <div class="row">
-      <button class="btn secondary" onclick="generateLokOSExport('members')">Export Members</button>
-      <button class="btn secondary" onclick="generateLokOSExport('savings')">Export Savings</button>
-      <button class="btn secondary" onclick="generateLokOSExport('loans')">Export Loans</button>
-      <button class="btn secondary" onclick="generateLokOSExport('transactions')">Export Transactions</button>
-      <button class="btn secondary" onclick="generateLokOSExport('cif')">Export CIF</button>
-    </div>
-  </div>`;
-  html += `<div class="card"><h3>Reconciliation vs Local Accounting Records</h3>${tbl(['Item','SHG Accounting Records'],[
-    ['Active Members', activeMembers().length],
-    ['Total Savings', rupee(activeMembers().reduce((s,m)=>s+memberSavingsBalance(m.id),0))],
-    ['Loans Outstanding', rupee(DB.loans.filter(l=>l.status!=='Closed').reduce((s,l)=>s+loanOutstanding(l.id).principal,0))],
-    ['CIF Outstanding', rupee(cifOutstanding())]
-  ])}<div class="hint" style="margin-top:8px">These figures are the single source of truth — the same numbers that appear in every other module and export.</div></div>`;
-  html += `<div class="card"><h3>LokOS Field Mapping</h3><p class="hint">Administrator-configurable: change the LokOS-side field name if your SRLM's format differs. This only relabels export headers — the underlying accounting engine never changes.</p>`;
-  Object.keys(DB.lokosMapping).forEach(kind=>{
-    html += `<h4 style="margin-top:10px;text-transform:capitalize">${esc(kind)}</h4>${tbl(['Internal Field','LokOS Field Name','Mandatory'],
-      DB.lokosMapping[kind].map((f,i)=>[esc(f.internal),
-        `<input value="${esc(f.lokos)}" style="width:160px" onchange="updateLokosMapping('${kind}',${i},this.value)">`,
-        `<input type="checkbox" ${f.mandatory?'checked':''} disabled>`]))}`;
-  });
-  html += `</div>`;
-  return html;
-}
-function updateLokosMapping(kind, idx, val){
-  if(DB.lokosMapping[kind] && DB.lokosMapping[kind][idx]){ DB.lokosMapping[kind][idx].lokos = val; saveDB(); }
-}
-
-/* ============================================================ MICRO CREDIT PLAN (MCP) */
-// A Micro Credit Plan is the member-wise credit-need assessment an SHG prepares in its own
-// meeting — purpose, priority and proposed amount each member wants to borrow for the ensuing
-// period — consolidated into the SHG's total credit demand for bank credit-linkage (and, at a
-// VO/CLF, rolled up further). This is a locally structured planning tool following common
-// DAY-NRLM MCP practice, not one single fixed government proforma. Existing loan outstanding and
-// savings balance are auto-filled from the same central functions used everywhere else in the
-// app; only the proposed purpose/activity/amount/priority needs entering by the SHG.
-let MCP_UI = null;
-function mcpUI(){
-  if(!MCP_UI){
-    const from = todayStr();
-    const toD = new Date(from+'T00:00:00'); toD.setFullYear(toD.getFullYear()+1);
-    MCP_UI = { from, to: toD.toISOString().slice(0,10), rows:{} };
-  }
-  return MCP_UI;
-}
-function mcpRow(memberId){
-  const u = mcpUI();
-  if(!u.rows[memberId]) u.rows[memberId] = { activity:'Farm & Allied', purpose:'', amount:0, priority:0, term:24,
-    annualIncome:0, annualExpenditure:0, instalment:0 };
-  return u.rows[memberId];
-}
-function updateMcpField(field,val){ mcpUI()[field] = val; render(); }
-const MCP_NUMERIC_FIELDS = ['amount','term','priority','annualIncome','annualExpenditure','instalment'];
-function updateMcpRow(memberId, field, val){
-  const r = mcpRow(memberId);
-  r[field] = MCP_NUMERIC_FIELDS.includes(field) ? (parseFloat(val)||0) : val;
-  render();
-}
-const MCP_ACTIVITIES = ['Farm & Allied','Non-Farm/Micro-Enterprise','Consumption/Emergency','Housing','Education','Health','Livestock','Other'];
-// Proposed Instalment is what the member expects to pay per month toward this proposed loan; the
-// yearly repayment obligation (instalment × 12) is weighed against the activity's own projected
-// yearly income and expenditure to give a Surplus/(Deficit) — the standard repayment-capacity
-// check behind a Micro Credit Plan, mirroring loan-appraisal practice elsewhere in this app.
-function computeMCP(){
-  const u = mcpUI();
-  const rows = activeMembers().map(m=>{
-    const r = mcpRow(m.id);
-    const annualIncome = r.annualIncome||0, annualExpenditure = r.annualExpenditure||0, instalment = r.instalment||0;
-    const annualInstalment = Math.round(instalment*12*100)/100;
-    const surplus = Math.round((annualIncome-annualExpenditure-annualInstalment)*100)/100;
-    return { memberId:m.id, name:m.name, gender:m.gender||'Female', relation:m.relation||'W/o', fatherHusband:m.fatherHusband||'', savingsBalance: memberSavingsBalance(m.id),
-      activity:r.activity, purpose:r.purpose, priority:r.priority||0, amount:r.amount||0, term:r.term||0,
-      annualIncome, annualExpenditure, instalment, annualInstalment, surplus };
-  });
-  const total = Math.round(rows.reduce((s,r)=>s+r.amount,0)*100)/100;
-  const totalAnnualIncome = Math.round(rows.reduce((s,r)=>s+r.annualIncome,0)*100)/100;
-  const totalAnnualExpenditure = Math.round(rows.reduce((s,r)=>s+r.annualExpenditure,0)*100)/100;
-  const totalSurplus = Math.round(rows.reduce((s,r)=>s+r.surplus,0)*100)/100;
-  const corpus = calculateCorpus();
-  return { from:u.from, to:u.to, rows, total, totalAnnualIncome, totalAnnualExpenditure, totalSurplus, corpus };
-}
-function saveMCP(){
-  const g = computeMCP();
-  if(!g.rows.length){ flash('error','Add at least one member before saving a Micro Credit Plan.'); render(); return; }
-  const id = nextId('MCP');
-  DB.mcp.history.push({ id, from:g.from, to:g.to, total:g.total, totalAnnualIncome:g.totalAnnualIncome, totalAnnualExpenditure:g.totalAnnualExpenditure, totalSurplus:g.totalSurplus, savedAt: nowStamp(), savedBy: DB.settings.currentUserName,
-    rows: g.rows.map(r=>({memberId:r.memberId, name:r.name, activity:r.activity, purpose:r.purpose, priority:r.priority, amount:r.amount, term:r.term, gender:r.gender, relation:r.relation, fatherHusband:r.fatherHusband, savingsBalance:r.savingsBalance,
-      annualIncome:r.annualIncome, annualExpenditure:r.annualExpenditure, instalment:r.instalment, annualInstalment:r.annualInstalment, surplus:r.surplus})) });
-  saveDB();
-  logAudit('MCP_SAVED', 'Micro Credit Plan '+id+' ('+g.from+' to '+g.to+'): total credit demand '+rupee(g.total));
-  flash('ok','Micro Credit Plan saved to history.');
-  render();
-}
-function viewMCP(){
-  const u = mcpUI();
-  const g = computeMCP();
-  let html = `<div class="section-title no-print"><h2>Micro Credit Plan (MCP)</h2></div>`;
-  html += `<div class="msg info no-print">Member-wise credit requirement identified in the SHG's own meeting — purpose, priority and proposed amount for the ensuing period — consolidated here into the SHG's total credit demand for bank linkage. This is a locally structured planning tool following common DAY-NRLM MCP practice, not one single fixed government proforma; existing loan outstanding and savings balance are auto-filled from your records.</div>`;
-  html += `<div class="card no-print"><div class="row">
-    <div class="field"><label>Plan Period From</label><input type="date" value="${u.from}" onchange="updateMcpField('from', this.value)"></div>
-    <div class="field"><label>Plan Period To</label><input type="date" value="${u.to}" onchange="updateMcpField('to', this.value)"></div>
-  </div></div>`;
-  html += `<div class="printhead"><h2>${esc(DB.profile.name||'SHG')}</h2><p>Micro Credit Plan — ${fmtDate(g.from)} to ${fmtDate(g.to)}</p></div>`;
-
-  if(!g.rows.length){ html += `<div class="card"><div class="empty">No active members yet.</div></div>`; return html; }
-
-  html += `<div class="card"><div class="tablewrap"><table><thead><tr>
-      <th>Member</th><th>M/F</th><th>${'D/o - W/o'}</th><th>Savings Balance</th><th>Activity</th><th>Purpose</th><th>Priority</th><th>Proposed Amount ₹</th><th>Term (months)</th>
-      <th>Yearly Income ₹ (Proposed Activity)</th><th>Yearly Expenditure ₹ (Proposed Activity)</th><th>Proposed Instalment ₹/month</th><th>Surplus/(Deficit) ₹/year</th>
-    </tr></thead><tbody>
-    ${g.rows.map(r=>`<tr>
-      <td>${esc(r.name)}</td>
-      <td>${r.gender==='Male'?'M':'F'}</td>
-      <td>${esc(r.relation||'W/o')} ${esc(r.fatherHusband||'—')}</td>
-      <td class="num">${rupee(r.savingsBalance)}</td>
-      <td><select class="no-print" onchange="updateMcpRow('${r.memberId}','activity',this.value)">${MCP_ACTIVITIES.map(a=>`<option ${r.activity===a?'selected':''}>${a}</option>`).join('')}</select><span class="print-only">${esc(r.activity)}</span></td>
-      <td><input class="no-print" value="${esc(r.purpose)}" style="width:160px" onchange="updateMcpRow('${r.memberId}','purpose',this.value)"><span class="print-only">${esc(r.purpose||'—')}</span></td>
-      <td><input class="no-print" type="number" min="0" step="1" value="${r.priority}" style="width:60px" onchange="updateMcpRow('${r.memberId}','priority',this.value)"><span class="print-only">${r.priority}</span></td>
-      <td><input class="no-print" type="number" min="0" step="500" value="${r.amount}" style="width:100px" onchange="updateMcpRow('${r.memberId}','amount',this.value)"><span class="print-only">${rupee(r.amount)}</span></td>
-      <td><input class="no-print" type="number" min="0" step="1" value="${r.term}" style="width:70px" onchange="updateMcpRow('${r.memberId}','term',this.value)"><span class="print-only">${r.term}</span></td>
-      <td><input class="no-print" type="number" min="0" step="500" value="${r.annualIncome}" style="width:110px" onchange="updateMcpRow('${r.memberId}','annualIncome',this.value)"><span class="print-only">${rupee(r.annualIncome)}</span></td>
-      <td><input class="no-print" type="number" min="0" step="500" value="${r.annualExpenditure}" style="width:110px" onchange="updateMcpRow('${r.memberId}','annualExpenditure',this.value)"><span class="print-only">${rupee(r.annualExpenditure)}</span></td>
-      <td><input class="no-print" type="number" min="0" step="100" value="${r.instalment}" style="width:100px" onchange="updateMcpRow('${r.memberId}','instalment',this.value)"><span class="print-only">${rupee(r.instalment)}</span></td>
-      <td class="num">${r.surplus<0?badge('('+rupee(Math.abs(r.surplus))+')','red'):rupee(r.surplus)}</td>
-    </tr>`).join('')}
-    <tr><td colspan="7"><b>Total</b></td><td class="num"><b>${rupee(g.total)}</b></td><td></td><td class="num"><b>${rupee(g.totalAnnualIncome)}</b></td><td class="num"><b>${rupee(g.totalAnnualExpenditure)}</b></td><td></td><td class="num"><b>${g.totalSurplus<0?('('+rupee(Math.abs(g.totalSurplus))+')'):rupee(g.totalSurplus)}</b></td></tr>
-    </tbody></table></div>
-    <p class="hint no-print" style="margin-top:8px">Surplus/(Deficit) = Yearly Income − Yearly Expenditure − (Proposed Instalment × 12) for that member's proposed activity — a quick repayment-capacity check, same idea as a loan appraisal. A bracketed figure in red is a projected deficit: the proposed instalment may be too high for what the activity is expected to yield, so review the amount/term before finalising.</p>
-  </div>`;
-
-  html += `<div class="card"><h3>Reference</h3><div class="grid cols2">
-      ${stat('Total Corpus (excl. CIF/borrowings)', rupee(g.corpus.total))}
-      ${stat('Total Proposed Credit Demand (this MCP)', rupee(g.total))}
-    </div>
-    <p class="hint no-print" style="margin-top:8px">Compare this demand against the SHG's dose-wise indicative bank eligibility on Bank Loan Application — <a style="cursor:pointer" onclick="go('bankapp')">open Bank Loan Application →</a></p>
-  </div>`;
-
-  html += `<div class="card no-print"><button class="btn" onclick="saveMCP()">Save this Micro Credit Plan to History</button> <button class="btn secondary" onclick="window.print()">🖨 Print</button></div>`;
-
-  const hist = (DB.mcp.history||[]).slice().reverse();
-  html += `<div class="card no-print"><h3>Micro Credit Plan History</h3>`;
-  html += hist.length ? tbl(['Saved On','Period','Members Covered','Total Demand',''], hist.map(h=>[fmtDate((h.savedAt||'').slice(0,10)), fmtDate(h.from)+' to '+fmtDate(h.to), h.rows.length, rupee(h.total),
-    `<a style="cursor:pointer" onclick="viewMCPHistoryEntry('${h.id}')">View</a>`])) : `<div class="empty">No Micro Credit Plan saved yet.</div>`;
-  html += `</div>`;
-  return html;
-}
-function viewMCPHistoryEntry(id){
-  const h = DB.mcp.history.find(x=>x.id===id);
-  if(!h) return;
-  openModal(`<button class="close" onclick="closeModal()">×</button><h3>Micro Credit Plan — ${fmtDate(h.from)} to ${fmtDate(h.to)}</h3>
-    <p class="hint">Saved ${fmtDate((h.savedAt||'').slice(0,10))} by ${esc(h.savedBy||'—')}</p>
-    ${tbl(['Member','M/F','D/o - W/o','Activity','Purpose','Priority','Amount','Term (months)','Yearly Income','Yearly Expenditure','Instalment/month','Surplus/(Deficit)/yr'],
-      h.rows.map(r=>[esc(r.name), (r.gender==='Male'?'M':'F'), esc((r.relation||'W/o')+' '+(r.fatherHusband||'—')), esc(r.activity), esc(r.purpose||'—'), r.priority, rightCell(rupee(r.amount)), r.term,
-        rightCell(rupee(r.annualIncome||0)), rightCell(rupee(r.annualExpenditure||0)), rightCell(rupee(r.instalment||0)),
-        rightCell((r.surplus||0)<0?('('+rupee(Math.abs(r.surplus))+')'):rupee(r.surplus||0))]))}
-    <p style="margin-top:8px"><b>Total Credit Demand: ${rupee(h.total)}</b>${h.totalSurplus!=null?(' · Total Surplus/(Deficit): '+((h.totalSurplus<0)?('('+rupee(Math.abs(h.totalSurplus))+')'):rupee(h.totalSurplus))):''}</p>`);
-}
-
-/* ============================================================ BANK LOAN APPLICATION (CCL / Term Loan) */
-// Drafts a bank loan application for progressive SHG-Bank credit linkage ("doses"). The
-// eligible-amount formula (corpus × a configurable multiple, subject to a floor) is a locally
-// editable default reflecting common DAY-NRLM SHG-Bank Linkage practice — it is NOT an
-// official RBI/NABARD figure fixed in this app. The generated letter is always a DRAFT for the
-// SHG's own review; it must be checked against the bank's and SRLM's current requirements
-// before signature and submission.
-function calculateDoseEligibility(dose, corpusTotal){
-  const cfg = DB.loanDoseEligibility.find(d=>d.dose===dose) || DB.loanDoseEligibility[DB.loanDoseEligibility.length-1];
-  const byMultiple = cfg.multiplier>0 ? Math.round(corpusTotal*cfg.multiplier) : 0;
-  const eligible = Math.max(cfg.minAmount, byMultiple);
-  return { cfg, byMultiple, eligible: Math.ceil(eligible/1000)*1000 };
-}
-function viewBankLoanApplication(){
-  const corpus = calculateCorpus();
-  let html = `<div class="section-title"><h2>Bank Loan Application (CCL / Term Loan)</h2></div>`;
-  html += `<div class="msg info">This drafts a loan application letter for progressive SHG-Bank credit linkage. The dose-wise eligibility multiples below are a <b>configurable local default</b> reflecting common DAY-NRLM SHG-Bank Linkage practice — not an official RBI/NABARD figure fixed by this app. Verify current norms with your bank and SRLM, and adjust the table below if needed.</div>`;
-  {
-    const mcpLatest = (DB.mcp.history||[]).slice().reverse()[0];
-    if(mcpLatest){
-      html += `<div class="card"><h3>Latest Micro Credit Plan</h3><div class="grid cols3">
-        ${stat('Period', fmtDate(mcpLatest.from)+' to '+fmtDate(mcpLatest.to))}
-        ${stat('Members Covered', mcpLatest.rows.length)}
-        ${stat('Total Credit Demand', rupee(mcpLatest.total))}
-      </div><p class="hint" style="margin-top:6px"><a style="cursor:pointer" onclick="go('mcp')">Open Micro Credit Plan →</a></p></div>`;
-    } else {
-      html += `<div class="msg info">No Micro Credit Plan saved yet. <a style="cursor:pointer" onclick="go('mcp')">Prepare one</a> to consolidate member-wise credit needs before applying.</div>`;
-    }
-  }
-  html += `<div class="card"><h3>Current Corpus</h3><div class="grid cols4">
-    ${stat('Member Savings', rupee(corpus.savings))}
-    ${stat('Capital Fund', rupee(corpus.capitalFund))}
-    ${stat('Revolving Fund', rupee(corpus.revolvingFund))}
-    ${stat('Total Corpus (excl. CIF/borrowings)', rupee(corpus.total))}
-  </div>
-  <p class="hint" style="margin-top:6px">CIF (${rupee(corpus.cif)}) is a borrowed fund and is excluded from Corpus here — see the dedicated Corpus screen for the full breakdown and the Total Assets − Borrowings cross-check.</p>
-  </div>`;
-  html += `<div class="card"><h3>Dose-wise Eligibility (Configurable)</h3>${tbl(['Dose','Label','Multiple of Corpus','Minimum Amount','Indicative Eligible Amount'],
-    DB.loanDoseEligibility.map((d,i)=>{
-      const calc = calculateDoseEligibility(d.dose, corpus.total);
-      return [d.dose, `<input value="${esc(d.label)}" style="width:160px" onchange="updateDoseEligibility(${i},'label',this.value)">`,
-        `<input type="number" min="0" step="0.5" value="${d.multiplier}" style="width:70px" onchange="updateDoseEligibility(${i},'multiplier',this.value)">×`,
-        `<input type="number" min="0" step="1000" value="${d.minAmount}" style="width:100px" onchange="updateDoseEligibility(${i},'minAmount',this.value)">`,
-        rightCell('<b>'+rupee(calc.eligible)+'</b>')];
-    }))}
-  </div>`;
-
-  html += `<div class="card"><h3>Draft Application</h3>
-  <form onsubmit="return generateLoanApplication(event)">
-    <div class="row">
-      <div class="field"><label>Facility Type *</label><select name="loanType"><option value="CCL">Cash Credit Limit (CCL)</option><option value="Term Loan">Term Loan</option></select></div>
-      <div class="field"><label>Dose / Cycle *</label><select name="dose" onchange="updateEligiblePreview(this.value)">${DB.loanDoseEligibility.map(d=>`<option value="${d.dose}">${esc(d.label)}</option>`).join('')}</select></div>
-    </div>
-    <div class="row">
-      <div class="field"><label>Eligible Amount (indicative) ₹</label><div class="num" id="eligiblePreview" style="padding-top:8px;font-weight:600">${rupee(calculateDoseEligibility(DB.loanDoseEligibility[0].dose, corpus.total).eligible)}</div></div>
-      <div class="field"><label>Amount Applied For ₹ *</label><input type="number" min="1" step="1000" name="requestedAmount" value="${calculateDoseEligibility(DB.loanDoseEligibility[0].dose, corpus.total).eligible}" required></div>
-      <div class="field"><label>Proposed Repayment Period (months, for Term Loan)</label><input type="number" min="1" step="1" name="repaymentPeriod" value="36"></div>
-    </div>
-    <div class="field"><label>Purpose / Micro Credit Plan Summary *</label><textarea name="purpose" rows="3" required placeholder="e.g. On-lending to members for agriculture inputs, petty business working capital, and livelihood activities as per the SHG's Micro Credit Plan"></textarea></div>
-    <div class="row">
-      <div class="field"><label>Bank Account</label><select name="bankAccount">${(DB.profile.banks||[]).length ? DB.profile.banks.map(b=>`<option value="${esc(b.bank+' - '+b.branch+' - '+b.accno)}">${esc(b.bank)} — ${esc(b.branch)} — ${esc(b.accno)}</option>`).join('') : `<option value="">— add a bank account in SHG Profile first —</option>`}</select></div>
-      <div class="field"><label>Application Date</label><input type="date" name="appDate" value="${todayStr()}"></div>
-    </div>
-    <button class="btn" type="submit">Generate Draft Application</button>
-  </form></div>`;
-  if(window.__loanAppText){
-    html += `<div class="card"><h3>Draft Letter</h3>
-      <textarea readonly style="width:100%;height:420px;font-family:var(--mono);font-size:12.5px">${esc(window.__loanAppText)}</textarea>
-      <div class="row" style="margin-top:8px">
-        <button class="btn secondary" onclick="shareLoanApplication()">Share</button>
-        <button class="btn secondary" onclick="downloadLoanApplication()">Download (.txt)</button>
-      </div>
-      <p class="hint" style="margin-top:6px">This is a DRAFT for the SHG's internal review — check wording, enclosures and current bank/SRLM requirements before printing, signing and submitting.</p>
-    </div>`;
-  }
-  return html;
-}
-function updateDoseEligibility(idx, field, val){
-  const d = DB.loanDoseEligibility[idx]; if(!d) return;
-  d[field] = (field==='label') ? val : (parseFloat(val)||0);
-  saveDB(); render();
-}
-function updateEligiblePreview(doseVal){
-  const corpus = calculateCorpus();
-  const calc = calculateDoseEligibility(parseInt(doseVal), corpus.total);
-  const el = document.getElementById('eligiblePreview');
-  if(el) el.textContent = rupee(calc.eligible);
-  const amtEl = document.querySelector('[name="requestedAmount"]');
-  if(amtEl) amtEl.value = calc.eligible;
-}
-function generateLoanApplication(ev){
-  ev.preventDefault(); const f = new FormData(ev.target);
-  try{
-    const loanType = f.get('loanType'), doseNum = parseInt(f.get('dose')), requestedAmount = parseFloat(f.get('requestedAmount'))||0;
-    const repaymentPeriod = parseInt(f.get('repaymentPeriod'))||36, purpose = (f.get('purpose')||'').trim();
-    const bankAccount = f.get('bankAccount')||'', appDate = f.get('appDate')||todayStr();
-    if(requestedAmount<=0) throw new Error('Enter the amount applied for.');
-    if(!purpose) throw new Error('Enter the purpose / Micro Credit Plan summary.');
-    const corpus = calculateCorpus();
-    const calc = calculateDoseEligibility(doseNum, corpus.total);
-    const p = DB.profile;
-    const activeCount = activeMembers().length;
-    const activeLoans = DB.loans.filter(l=>l.status!=='Closed');
-    const totalInternalLoaned = DB.loans.reduce((s,l)=>s+l.principal,0);
-    const ym = monthKey(todayStr());
-    const grade = computeGrading(ym);
-
-    const lines = [];
-    lines.push('DRAFT — FOR SHG INTERNAL REVIEW BEFORE SUBMISSION');
-    lines.push('(Verify current eligibility norms, required enclosures and format with your bank branch and SRLM.)');
-    lines.push('');
-    lines.push(fmtDate(appDate));
-    lines.push('');
-    lines.push('To,');
-    lines.push('The Branch Manager,');
-    lines.push(bankAccount ? bankAccount.replace(/ - /g,'\n') : (p.banks[0] ? (p.banks[0].bank+'\n'+p.banks[0].branch) : '[Bank Name and Branch]'));
-    lines.push('');
-    lines.push('Subject: Application for Sanction of '+(loanType==='CCL'?'Cash Credit Limit (CCL)':'Term Loan')+' — '+calc.cfg.label+' — '+(p.name||'[SHG Name]')+(p.shgId?(' (SHG ID: '+p.shgId+')'):''));
-    lines.push('');
-    lines.push('Respected Sir/Madam,');
-    lines.push('');
-    lines.push('We, the office bearers of '+(p.name||'[SHG Name]')+', a Self Help Group formed on '+(p.formationDate?fmtDate(p.formationDate):'[formation date]')+' and functioning at '+[p.village,p.gp,p.block,p.district,p.state].filter(Boolean).join(', ')+(p.voClf?(' under '+p.voClf):'')+', respectfully submit this application for sanction of the above facility.');
-    lines.push('');
-    lines.push('1. GROUP PROFILE');
-    lines.push('   SHG Name: '+(p.name||'—')+'   SHG ID: '+(p.shgId||'—'));
-    lines.push('   Total Members: '+DB.members.length+'   Active Members: '+activeCount);
-    lines.push('   Meeting Frequency: '+(p.meetingFrequency||'—')+'   Meetings Held (recorded): '+DB.meetings.length);
-    lines.push('   Savings Bank Account: '+(p.banks[0] ? (p.banks[0].bank+', '+p.banks[0].branch+', A/c '+p.banks[0].accno+(p.banks[0].ifsc?(', IFSC '+p.banks[0].ifsc):'')) : '—'));
-    lines.push('');
-    lines.push('2. SAVINGS & CORPUS (as on '+fmtDate(todayStr())+')');
-    lines.push('   Member Savings: '+rupee(corpus.savings));
-    lines.push('   Capital Fund / General Fund: '+rupee(corpus.capitalFund));
-    lines.push('   Community Investment Fund (CIF): '+rupee(corpus.cif));
-    lines.push('   Total Corpus: '+rupee(corpus.total));
-    lines.push('');
-    lines.push('3. INTERNAL LENDING & FINANCIAL DISCIPLINE');
-    lines.push('   Active Internal Loans: '+activeLoans.length+'   Cumulative Internal Loans Disbursed: '+rupee(totalInternalLoaned));
-    lines.push('   Current Month Performance (configurable local indicators, not an official grade unless so configured):');
-    grade.indicators.forEach(i=>lines.push('     - '+i.label+': '+i.value.toFixed(1)+'%'));
-    lines.push('     - Data Quality Status: '+(grade.dqStatus==='green'?'Green (no issues)':(grade.dqStatus==='amber'?'Amber (minor issues)':'Red (critical issues — resolve before submission)')));
-    lines.push('');
-    lines.push('4. FACILITY REQUESTED');
-    lines.push('   Type: '+(loanType==='CCL'?'Cash Credit Limit (CCL)':'Term Loan'));
-    lines.push('   Dose / Cycle: '+calc.cfg.label);
-    lines.push('   Indicative Eligibility (per locally configured norm — '+calc.cfg.multiplier+'x corpus, subject to a floor of '+rupee(calc.cfg.minAmount)+'): '+rupee(calc.eligible));
-    lines.push('   Amount Applied For: '+rupee(requestedAmount));
-    if(loanType==='Term Loan') lines.push('   Proposed Repayment Period: '+repaymentPeriod+' months');
-    lines.push('   Purpose / Micro Credit Plan Summary: '+purpose);
-    lines.push('');
-    lines.push('5. UNDERTAKING');
-    lines.push('   We undertake to utilise the sanctioned amount strictly as per the Micro Credit Plan stated above, maintain proper');
-    lines.push('   books of account, repay the facility as per the terms agreed with the bank, and make our records available for');
-    lines.push('   inspection by the bank, NRLM/SRLM officials, or auditors as required.');
-    lines.push('');
-    lines.push('6. ENCLOSURES (typical — confirm the current list with your branch)');
-    lines.push('   (1) Certified copy of General Body Resolution authorising this loan application');
-    lines.push('   (2) Updated Savings & Loan passbook / bank statement');
-    lines.push('   (3) Copy of latest Meeting Minutes');
-    lines.push('   (4) Micro Credit Plan / Business Plan');
-    lines.push('   (5) KYC documents of office bearers');
-    lines.push('   (6) Latest Balance Sheet and Income & Expenditure Account (see Financial Statements)');
-    lines.push('');
-    lines.push('We request you to kindly consider and sanction the above facility at the earliest.');
-    lines.push('');
-    lines.push('Thanking you,');
-    lines.push('Yours faithfully,');
-    lines.push('');
-    lines.push('_____________________          _____________________          _____________________');
-    lines.push((p.president||'President')+'                    '+(p.secretary||'Secretary')+'                    '+(p.treasurer||'Treasurer'));
-    lines.push('President                              Secretary                              Treasurer/Bookkeeper');
-
-    window.__loanAppText = lines.join('\n');
-    logAudit('LOAN_APPLICATION_DRAFTED', loanType+' — '+calc.cfg.label+' — requested '+rupee(requestedAmount));
-    flash('ok','Draft application generated below.');
-    render();
-  }catch(e){ flash('error', e.message); render(); }
-  return false;
-}
-function shareLoanApplication(){
-  shareText((DB.profile.name||'SHG')+' — Bank Loan Application (Draft)', window.__loanAppText||'Not generated yet.');
-}
-function downloadLoanApplication(){
-  downloadFile('loan_application_draft_'+todayStr()+'.txt', window.__loanAppText||'', 'text/plain');
-}
-
-function toCSV(headers, rows){
-  const esc2 = v => '"'+String(v==null?'':v).replace(/"/g,'""')+'"';
-  return headers.map(esc2).join(',')+'\n'+rows.map(r=>r.map(esc2).join(',')).join('\n');
-}
-function downloadFile(name, content, mime){
-  const blob = new Blob([content], {type:mime||'text/csv'});
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a'); a.href=url; a.download=name; document.body.appendChild(a); a.click();
-  document.body.removeChild(a); URL.revokeObjectURL(url);
-}
-/* ---------------- Share ----------------
-   Uses the device's native share sheet (WhatsApp, email, SMS, etc.) where available, so a
-   report can go straight to a bank official, SRLM staff, or another Vitta Sakhi without first
-   saving and re-attaching a file. Falls back gracefully where the browser doesn't support it. */
-function shareText(title, text){
-  if(typeof navigator!=='undefined' && navigator.share){
-    navigator.share({title, text}).catch(()=>{}); // user cancelling the share sheet is not an error
-    return;
-  }
-  if(typeof navigator!=='undefined' && navigator.clipboard && navigator.clipboard.writeText){
-    navigator.clipboard.writeText(text).then(()=>{ flash('ok','Copied to clipboard — paste it into WhatsApp, email or SMS to share.'); render(); })
-      .catch(()=>{ shareTextFallback(title,text); });
-    return;
-  }
-  shareTextFallback(title,text);
-}
-function shareTextFallback(title,text){
-  openModal(`<button class="close" onclick="closeModal()">×</button><h3>${esc(title)}</h3>
-    <textarea readonly style="width:100%;height:260px;font-family:var(--mono);font-size:12.5px">${esc(text)}</textarea>
-    <p class="hint" style="margin-top:6px">Select all and copy to share manually — this device/browser doesn't support one-tap sharing.</p>`);
-}
-function shareFile(filename, content, mime, title){
-  try{
-    if(typeof navigator!=='undefined' && navigator.canShare && typeof File!=='undefined'){
-      const file = new File([content], filename, {type:mime||'text/plain'});
-      if(navigator.canShare({files:[file]})){
-        navigator.share({title:title||filename, files:[file]}).catch(()=>{});
-        return;
-      }
-    }
-  }catch(e){}
-  downloadFile(filename, content, mime); // fallback: this device can't share a file directly, so save it instead
-}
-// WhatsApp click-to-chat and mailto: links — the only two dispatch mechanisms a backend-less,
-// offline single-file app can use. Both open the member's own WhatsApp/email app with the message
-// already filled in; ONE tap there is still needed to actually hit Send — there is no way for a
-// page with no server to silently deliver a message to someone else's phone/inbox on its own.
-// Indian mobile numbers are assumed 10 digits and given the +91 country code unless already
-// prefixed with a country code (11+ digits).
-function waLink(mobile, text){
-  const digits = String(mobile||'').replace(/\D/g,'');
-  if(!digits) return '';
-  const withCountry = digits.length===10 ? '91'+digits : digits;
-  return 'https://wa.me/'+withCountry+'?text='+encodeURIComponent(text);
-}
-function mailtoLink(email, subject, body){
-  if(!email) return '';
-  return 'mailto:'+encodeURIComponent(email)+'?subject='+encodeURIComponent(subject)+'&body='+encodeURIComponent(body);
-}
-/* ============================================================ MONTHLY STATEMENTS (bulk Savings+Loan statements to every member) */
-// Generates every active member's combined Savings+Loan statement in one go and gives a ready
-// WhatsApp/Email link for each — the closest a client-only, offline app can get to "one click,
-// send to all members": everything is prepared in a single click, but WhatsApp and email both
-// require the SHG's own animator to tap Send once per member/channel from their own device/account
-// (there is no bulk-messaging API available without a server, a paid WhatsApp Business account,
-// and every member's prior opt-in — none of which exist here). A monthly reminder banner (see
-// viewDashboard) nudges the animator to come back and do this on/after the 1st of each month.
-/* ============================================================ MONTHLY MEMBER STATEMENTS
-   Month-wise Savings & Loan Statement — printable SHG record.
-   STRICT RULE: this section is a PRESENTATION and RECORD-KEEPING layer only. It never posts,
-   alters or re-computes any accounting figure with its own formula. Every number is read from the
-   same engine the Cash Book, Loan Register, Trial Balance and Financial Statements use:
-   accountBalance()/ledgerMovement() with upToDate/fromDate/memberId/loanId filters,
-   memberSavingsBalance(), loanOutstandingAsOf(), generateLoanSchedule(), memberDueInfos(),
-   calculateCorpus(), generateTrialBalance()/allLedgerCodes(), computeBankRecon(), runDataQuality().
-   A statement is generated strictly AS AT the selected period end (opening = balance at the day
-   before the period starts), never from today's balances, so a closed month can be reproduced
-   later even after newer transactions are entered. */
-const MST_MONTHS = ['January','February','March','April','May','June','July','August','September','October','November','December'];
-function mstR2(x){ return Math.round((x||0)*100)/100; }
-function mstDayBefore(d){ const dt=new Date(d+'T00:00:00Z'); dt.setUTCDate(dt.getUTCDate()-1); return dt.toISOString().slice(0,10); }
-function mstMonthBounds(ym){ const [y,m]=ym.split('-').map(Number); const last=new Date(Date.UTC(y,m,0)).getUTCDate(); return {from:ym+'-01', to:ym+'-'+String(last).padStart(2,'0')}; }
-function mstPrevMonthKey(d){ const [y,m]=d.slice(0,7).split('-').map(Number); return new Date(Date.UTC(y,m-2,1)).toISOString().slice(0,7); }
-function mstMonthLabel(ym){ const [y,m]=ym.split('-').map(Number); return MST_MONTHS[m-1]+' '+y; }
-function mstPeriodLabel(from,to){ const b=mstMonthBounds(from.slice(0,7)); return (from===b.from && to===b.to) ? mstMonthLabel(from.slice(0,7)) : fmtDate(from)+' – '+fmtDate(to); }
-function mstValidDate(d){ return /^\d{4}-\d{2}-\d{2}$/.test(d||'') && !isNaN(new Date(d+'T00:00:00Z').getTime()); }
-function mstFYLabel(from){ const y=fyStartYearOf(from); return 'FY '+y+'-'+String(y+1).slice(2); }
-// Completed months (before the current month) that have transactions, plus the previous month itself.
-function mstSelectableMonths(){
-  const cur = monthKey(todayStr());
-  const set = new Set(DB.transactions.map(t=>t.date&&t.date.slice(0,7)).filter(Boolean));
-  set.add(mstPrevMonthKey(todayStr()));
-  return Array.from(set).filter(ym=>ym<cur).sort().reverse();
-}
-function mstUI(){
-  if(!window.__mstUI){ const ym = mstPrevMonthKey(todayStr()); const b = mstMonthBounds(ym); window.__mstUI = {ym, from:b.from, to:b.to, fy:String(fyStartYearOf(b.from))}; }
-  return window.__mstUI;
-}
-function mstSetMonth(ym){ const u=mstUI(); const b=mstMonthBounds(ym); u.ym=ym; u.from=b.from; u.to=b.to; u.fy=String(fyStartYearOf(b.from)); render(); }
-function mstSetFY(fy){ const u=mstUI(); u.fy=fy; const months=mstSelectableMonths().filter(ym=>String(fyStartYearOf(mstMonthBounds(ym).from))===fy); if(months.length) mstSetMonth(months[0]); else render(); }
-function mstSetDate(field,val){ const u=mstUI(); u[field]=val; u.ym=''; render(); }
-function mstOpenFor(ym){ mstSetMonthSilent(ym); go('monthlystatements'); }
-function mstSetMonthSilent(ym){ const u=mstUI(); const b=mstMonthBounds(ym); u.ym=ym; u.from=b.from; u.to=b.to; u.fy=String(fyStartYearOf(b.from)); }
-
-/* ---- classification helpers (read-only views of ledger lines) ---- */
-function mstIsRev(t){ return t.type==='Reversal' || !!t.reversalOf; }
-function mstSavingsKind(t){ if(mstIsRev(t) || t.type==='Opening Savings') return 'adj'; return t.credit==='MEMBER_SAVINGS' ? 'dep' : 'wd'; }
-function mstSavingsMovement(txns){
-  let dep=0, wd=0, adj=0;
-  txns.forEach(t=>{
-    if(t.credit!=='MEMBER_SAVINGS' && t.debit!=='MEMBER_SAVINGS') return;
-    const k = mstSavingsKind(t);
-    if(k==='dep') dep+=t.amount; else if(k==='wd') wd+=t.amount; else adj += (t.credit==='MEMBER_SAVINGS' ? t.amount : -t.amount);
-  });
-  return {dep:mstR2(dep), wd:mstR2(wd), adj:mstR2(adj)};
-}
-
-/* ---- per-member statement data ---- */
-function mstMemberData(memberId, from, to){
-  const m = DB.members.find(x=>x.id===memberId); if(!m) return null;
-  const d0 = mstDayBefore(from);
-  const pt = DB.transactions.filter(t=>t.date>=from && t.date<=to);
-  const mine = pt.filter(t=>t.memberId===memberId);
-  const sOpen = memberSavingsBalance(memberId, d0), sClose = memberSavingsBalance(memberId, to);
-  const sm = mstSavingsMovement(mine);
-  const savings = {open:sOpen, dep:sm.dep, wd:sm.wd, adj:sm.adj, close:sClose, diff:mstR2(sOpen+sm.dep-sm.wd+sm.adj-sClose)};
-  const openInfos = memberDueInfos(memberId, d0), closeInfos = memberDueInfos(memberId, to);
-  const myLoans = DB.loans.filter(l=>l.memberId===memberId);
-  const myLoanIds = new Set(myLoans.map(l=>l.id));
-  const loans = myLoans.map(loan=>{
-    const disbDate = loan.disbursementDate || loan.sanctionDate || '';
-    if(!disbDate || disbDate>to) return null;
-    const oP = loanOutstandingAsOf(loan.id, d0), cP = loanOutstandingAsOf(loan.id, to);
-    const lt = pt.filter(t=>t.loanId===loan.id);
-    if(oP<=0.5 && cP<=0.5 && !lt.length) return null;
-    let disb=0, rep=0, padj=0, intPaid=0, intRev=0;
-    lt.forEach(t=>{
-      const rev = mstIsRev(t);
-      if(t.debit==='MEMBER_LOANS'){ if(rev) padj += t.amount; else disb += t.amount; }
-      if(t.credit==='MEMBER_LOANS'){ if(rev) padj -= t.amount; else rep += t.amount; }
-      if(t.credit==='INTEREST_INCOME' && !rev) intPaid += t.amount;
-      if(t.debit==='INTEREST_INCOME') intRev += t.amount;
-    });
-    const oi = openInfos.find(i=>i.loan.id===loan.id), ci = closeInfos.find(i=>i.loan.id===loan.id);
-    const sch = generateLoanSchedule(loan.id, to);
-    const dueRows = sch.filter(s=>s.dueDate>=from && s.dueDate<=to);
-    const instPrin = mstR2(dueRows.reduce((s,r)=>s+r.principalDue,0)), instInt = mstR2(dueRows.reduce((s,r)=>s+r.interestDue,0));
-    const openIntDue = oi ? oi.totalInterestDue : 0, closeIntDue = ci ? ci.totalInterestDue : 0;
-    const openPrinOver = oi ? oi.totalPrincipalDue : 0, closePrinOver = ci ? ci.totalPrincipalDue : 0;
-    const intAdj = mstR2(closeIntDue - (openIntDue + instInt - (intPaid - intRev)));
-    const next = sch.find(s=>s.status!=='Paid' && s.dueDate>to);
-    return {
-      loan, status: cP<=0.5 ? (oP>0.5 ? 'Closed during period' : 'Closed') : (loan.status||'Active'),
-      prin:{open:oP, disb:mstR2(disb), rep:mstR2(rep), adj:mstR2(padj), close:cP, diff:mstR2(oP+disb-rep+padj-cP)},
-      int:{open:openIntDue, accrued:instInt, paid:mstR2(intPaid), reversed:mstR2(intRev), adj:intAdj, close:closeIntDue},
-      inst:{count:dueRows.length, prin:instPrin, int:instInt, total:mstR2(instPrin+instInt), paidPrin:mstR2(rep), paidInt:mstR2(intPaid),
-            arrearsBF: oi ? oi.totalDue : 0, closeOverdue: ci ? ci.totalDue : 0, closeOverduePrin: closePrinOver, closeOverdueInt: closeIntDue, openOverduePrin: openPrinOver, next: next ? next.dueDate : ''}
-    };
-  }).filter(Boolean);
-  // transaction details (everything the ledger holds for this member or her loans in the period)
-  const det = pt.filter(t=>t.memberId===memberId || (t.loanId && myLoanIds.has(t.loanId)));
-  let sb = sOpen, lb = mstR2(Array.from(myLoanIds).reduce((s,id)=>s+accountBalance('MEMBER_LOANS',{loanId:id, upToDate:d0}),0));
-  const lOpenTotal = lb;
-  const incomeAcc = ['FINE_INCOME','OTHER_INCOME','DONATION_INCOME'];
-  const rows = det.map(t=>{
-    const sav = (t.credit==='MEMBER_SAVINGS'?t.amount:0) - (t.debit==='MEMBER_SAVINGS'?t.amount:0);
-    const prin = (t.debit==='MEMBER_LOANS'?t.amount:0) - (t.credit==='MEMBER_LOANS'?t.amount:0);
-    const int = (t.credit==='INTEREST_INCOME'?t.amount:0) - (t.debit==='INTEREST_INCOME'?t.amount:0);
-    let other = (incomeAcc.includes(t.credit)?t.amount:0) - (incomeAcc.includes(t.debit)?t.amount:0);
-    if(!sav && !prin && !int && !other) other = t.amount;
-    if(t.memberId===memberId) sb = mstR2(sb+sav);
-    lb = mstR2(lb+prin);
-    const tag = t.reversed ? ' [reversed]' : (t.reversalOf ? ' [reversal]' : '');
-    return {date:t.date, voucher:t.voucherNo, particulars:(t.type||'')+(t.loanId?(' ('+t.loanId+')'):'')+(t.narration?(' — '+t.narration):'')+tag, sav:mstR2(sav), prin:mstR2(prin), int:mstR2(int), other:mstR2(other), savBal:sb, loanBal:lb};
-  });
-  const loansCloseTotal = mstR2(Array.from(myLoanIds).reduce((s,id)=>s+accountBalance('MEMBER_LOANS',{loanId:id, upToDate:to}),0));
-  const intDueTotal = mstR2(closeInfos.reduce((s,i)=>s+i.totalInterestDue,0));
-  const position = {savings:sClose, loanPrincipal:loansCloseTotal, interestDue:intDueTotal, payableToShg:mstR2(loansCloseTotal+intDueTotal)};
-  position.derivedNet = mstR2(position.savings - position.payableToShg);
-  const checks = {savingsDiff:savings.diff, loanDiffs:loans.map(l=>l.prin.diff),
-    runningSavingsDiff:mstR2(sb - sClose), runningLoanDiff:mstR2(lb - loansCloseTotal),
-    loanSectionVsLedger: mstR2(loans.reduce((s,l)=>s+l.prin.close,0) - loansCloseTotal)};
-  checks.ok = Math.abs(checks.savingsDiff)<0.5 && checks.loanDiffs.every(d=>Math.abs(d)<0.5) && Math.abs(checks.runningSavingsDiff)<0.5 && Math.abs(checks.runningLoanDiff)<0.5 && Math.abs(checks.loanSectionVsLedger)<0.5;
-  return {member:m, from, to, d0, savings, loans, rows, loanOpenTotal:lOpenTotal, position, checks, hadActivity: det.length>0};
-}
-
-/* ---- consolidated SHG data ---- */
-function mstTrialBalanceAsOf(date){
-  let dr=0, cr=0;
-  allLedgerCodes().forEach(c=>{
-    const bal = accountBalance(c,{upToDate:date}); const type = accountType(c);
-    const normalDebit = (type==='asset'||type==='expense');
-    const d = normalDebit ? Math.max(bal,0) : Math.max(-bal,0), k = normalDebit ? Math.max(-bal,0) : Math.max(bal,0);
-    dr+=d; cr+=k;
-  });
-  return {dr:mstR2(dr), cr:mstR2(cr), diff:mstR2(dr-cr)};
-}
-function mstReceiptsPayments(from, to){
-  const d0 = mstDayBefore(from);
-  const cols = ['CASH','BANK'].concat(hasLegacyUPIData() ? ['UPI'] : []);
-  const FUND = ['CASH','BANK','UPI'];
-  const RK = ['sav','loanPrin','interest','cifrf','bankDraw','capital','otherRec'];
-  const PK = ['disb','wd','bankRepay','bankInt','cifrfRepay','expenses','bankCharges','capitalPay','otherPay'];
-  const mk = ()=>{ const o={}; cols.forEach(c=>o[c]=0); return o; };
-  const rec = {}, pay = {}; RK.forEach(k=>rec[k]=mk()); PK.forEach(k=>pay[k]=mk());
-  const contraIn = mk(), contraOut = mk();
-  DB.transactions.filter(t=>t.date>=from && t.date<=to).forEach(t=>{
-    const dIsF = FUND.includes(t.debit), cIsF = FUND.includes(t.credit);
-    if(dIsF && cIsF){ if(cols.includes(t.debit)) contraIn[t.debit]+=t.amount; if(cols.includes(t.credit)) contraOut[t.credit]+=t.amount; return; }
-    if(dIsF && cols.includes(t.debit)){
-      const o = t.credit; let k='otherRec';
-      if(o==='MEMBER_SAVINGS') k='sav'; else if(o==='MEMBER_LOANS') k='loanPrin'; else if(o==='INTEREST_INCOME') k='interest';
-      else if(o==='CIF'||o==='REVOLVING_FUND') k='cifrf'; else if(o==='BANK_TL'||o==='BANK_CC') k='bankDraw'; else if(o==='SHG_FUND') k='capital';
-      rec[k][t.debit]+=t.amount;
-    } else if(cIsF && cols.includes(t.credit)){
-      const o = t.debit; let k='otherPay';
-      if(o==='MEMBER_LOANS') k='disb'; else if(o==='MEMBER_SAVINGS') k='wd'; else if(o==='BANK_TL'||o==='BANK_CC') k='bankRepay';
-      else if(o==='INTEREST_EXPENSE') k='bankInt'; else if(o==='CIF'||o==='REVOLVING_FUND') k='cifrfRepay';
-      else if(o==='EXP_Bank Charges') k='bankCharges'; else if(o.startsWith('EXP_')) k='expenses'; else if(o==='SHG_FUND') k='capitalPay';
-      pay[k][t.credit]+=t.amount;
-    }
-  });
-  const open = {}, close = {}, bookClose = {}, totRec = mk(), totPay = mk();
-  cols.forEach(c=>{
-    open[c] = accountBalance(c,{upToDate:d0}); bookClose[c] = accountBalance(c,{upToDate:to});
-    RK.forEach(k=>{ rec[k][c]=mstR2(rec[k][c]); totRec[c]+=rec[k][c]; });
-    PK.forEach(k=>{ pay[k][c]=mstR2(pay[k][c]); totPay[c]+=pay[k][c]; });
-    contraIn[c]=mstR2(contraIn[c]); contraOut[c]=mstR2(contraOut[c]);
-    close[c] = mstR2(open[c] + totRec[c] - totPay[c] + contraIn[c] - contraOut[c]);
-    totRec[c]=mstR2(totRec[c]); totPay[c]=mstR2(totPay[c]);
-  });
-  const diff = {}; cols.forEach(c=>diff[c]=mstR2(close[c]-bookClose[c]));
-  return {cols, rec, pay, contraIn, contraOut, open, close, bookClose, totRec, totPay, diff, ok: cols.every(c=>Math.abs(diff[c])<0.5)};
-}
-function mstConsolidatedData(from, to){
-  const d0 = mstDayBefore(from);
-  const pt = DB.transactions.filter(t=>t.date>=from && t.date<=to);
-  const sm = mstSavingsMovement(pt);
-  const savings = {open:accountBalance('MEMBER_SAVINGS',{upToDate:d0}), dep:sm.dep, wd:sm.wd, adj:sm.adj, close:accountBalance('MEMBER_SAVINGS',{upToDate:to})};
-  savings.diff = mstR2(savings.open+savings.dep-savings.wd+savings.adj-savings.close);
-  let disb=0, rep=0, padj=0, intRecd=0, intRev=0;
-  pt.forEach(t=>{
-    const rev = mstIsRev(t);
-    if(t.debit==='MEMBER_LOANS'){ if(rev) padj+=t.amount; else disb+=t.amount; }
-    if(t.credit==='MEMBER_LOANS'){ if(rev) padj-=t.amount; else rep+=t.amount; }
-    if(t.credit==='INTEREST_INCOME' && !rev) intRecd+=t.amount;
-    if(t.debit==='INTEREST_INCOME') intRev+=t.amount;
-  });
-  let overduePrin=0, overdueInt=0;
-  DB.members.forEach(m=>{ memberDueInfos(m.id, to).forEach(i=>{ overduePrin+=i.totalPrincipalDue; overdueInt+=i.totalInterestDue; }); });
-  const loans = {open:accountBalance('MEMBER_LOANS',{upToDate:d0}), disb:mstR2(disb), rep:mstR2(rep), adj:mstR2(padj), close:accountBalance('MEMBER_LOANS',{upToDate:to}),
-    interestReceived:mstR2(intRecd-intRev), interestOutstanding:mstR2(overdueInt), overduePrincipal:mstR2(overduePrin), overdueInterest:mstR2(overdueInt)};
-  loans.diff = mstR2(loans.open+loans.disb-loans.rep+loans.adj-loans.close);
-  const corpusObj = calculateCorpus(to);
-  const funds = {cif:accountBalance('CIF',{upToDate:to}), rf:accountBalance('REVOLVING_FUND',{upToDate:to}),
-    corpus: (corpusObj && typeof corpusObj==='object') ? corpusObj.total : corpusObj,
-    capitalFund: (corpusObj && typeof corpusObj==='object') ? corpusObj.capitalFund : 0,
-    tl:accountBalance('BANK_TL',{upToDate:to}), cc:accountBalance('BANK_CC',{upToDate:to}), otherLiab:accountBalance('OTHER_LIABILITIES',{upToDate:to})};
-  const rp = mstReceiptsPayments(from, to);
-  // members covered by the statements vs the ledger control totals
-  const members = activeMembers();
-  const sumSav = mstR2(members.reduce((s,m)=>s+memberSavingsBalance(m.id,to),0));
-  const sumLoan = mstR2(members.reduce((s,m)=>s+DB.loans.filter(l=>l.memberId===m.id).reduce((a,l)=>a+accountBalance('MEMBER_LOANS',{loanId:l.id,upToDate:to}),0),0));
-  return {from, to, d0, savings, loans, funds, rp, memberCount:members.length, sumSav, sumLoan,
-    savingsOutside: mstR2(savings.close - sumSav), loansOutside: mstR2(loans.close - sumLoan)};
-}
-function mstFingerprint(from, to){
-  const pt = DB.transactions.filter(t=>t.date>=from && t.date<=to);
-  const s = [pt.length, mstR2(pt.reduce((a,t)=>a+t.amount,0)), accountBalance('MEMBER_SAVINGS',{upToDate:to}), accountBalance('MEMBER_LOANS',{upToDate:to}),
-    accountBalance('CASH',{upToDate:to}), accountBalance('BANK',{upToDate:to}), accountBalance('MEMBER_SAVINGS',{upToDate:mstDayBefore(from)})].join('|');
-  let h = 5381; for(let i=0;i<s.length;i++) h = ((h<<5)+h + s.charCodeAt(i)) | 0;
-  return (h>>>0).toString(16)+':'+pt.length;
-}
-
-/* ---- control checks & pre-print validation ---- */
-function mstControlChecks(from, to, cons){
-  cons = cons || mstConsolidatedData(from,to);
-  const out = [];
-  const add = (label, status, detail)=>out.push({label, status, detail});
-  const rp = cons.rp;
-  add('Cash Book Closing Balance', Math.abs(rp.diff.CASH)<0.5?'ok':'bad', Math.abs(rp.diff.CASH)<0.5 ? rupee(rp.bookClose.CASH)+' — agrees with Receipts & Payments' : 'Difference '+rupee(rp.diff.CASH)+' between Cash Book ('+rupee(rp.bookClose.CASH)+') and Receipts & Payments ('+rupee(rp.close.CASH)+')');
-  add('Bank Book Closing Balance', Math.abs(rp.diff.BANK)<0.5?'ok':'bad', Math.abs(rp.diff.BANK)<0.5 ? rupee(rp.bookClose.BANK)+' — agrees with Receipts & Payments' : 'Difference '+rupee(rp.diff.BANK)+' between Bank Book ('+rupee(rp.bookClose.BANK)+') and Receipts & Payments ('+rupee(rp.close.BANK)+')');
-  const sd = Math.abs(cons.savingsOutside)<0.5, ld = Math.abs(cons.loansOutside)<0.5;
-  add('Ledger Closing Balance — Member Savings', Math.abs(cons.savings.diff)>=0.5?'bad':(sd?'ok':'warn'),
-    Math.abs(cons.savings.diff)>=0.5 ? 'Opening + movement does not equal closing; difference '+rupee(cons.savings.diff) :
-    (sd ? 'Sum of member statements = ledger '+rupee(cons.savings.close) : 'Ledger '+rupee(cons.savings.close)+' vs active members '+rupee(cons.sumSav)+' — '+rupee(cons.savingsOutside)+' is held for members who are not Active (not in these statements)'));
-  add('Ledger Closing Balance — Member Loans', Math.abs(cons.loans.diff)>=0.5?'bad':(ld?'ok':'warn'),
-    Math.abs(cons.loans.diff)>=0.5 ? 'Opening + movement does not equal closing; difference '+rupee(cons.loans.diff) :
-    (ld ? 'Sum of member statements = ledger '+rupee(cons.loans.close) : 'Ledger '+rupee(cons.loans.close)+' vs active members '+rupee(cons.sumLoan)+' — '+rupee(cons.loansOutside)+' belongs to members who are not Active'));
-  const tbA = mstTrialBalanceAsOf(to), tbN = generateTrialBalance();
-  add('Trial Balance Status', (tbA.diff===0 && tbN.diff===0)?'ok':'bad', (tbA.diff===0 && tbN.diff===0) ? 'Debit = Credit as at '+fmtDate(to)+' and today' : 'Difference '+rupee(Math.abs(tbA.diff||tbN.diff))+' (as at period end '+rupee(Math.abs(tbA.diff))+', today '+rupee(Math.abs(tbN.diff))+')');
-  let reconStatus='warn', reconDetail='No bank reconciliation has been recorded';
-  try{
-    const rc = computeBankRecon();
-    if(DB.bankRecon && DB.bankRecon.statementDate){
-      if(!rc.tallies){ reconStatus='bad'; reconDetail='Last recorded reconciliation (statement date '+fmtDate(DB.bankRecon.statementDate)+') shows a difference of '+rupee(rc.diff); }
-      else if(DB.bankRecon.statementDate < to){ reconStatus='warn'; reconDetail='Reconciled up to '+fmtDate(DB.bankRecon.statementDate)+' — before the end of this period'; }
-      else { reconStatus='ok'; reconDetail='Reconciled (statement date '+fmtDate(DB.bankRecon.statementDate)+')'; }
-    }
-  }catch(e){}
-  add('Bank Reconciliation Status', reconStatus, reconDetail);
-  const dq = runDataQuality(); const red = dq.filter(i=>i.sev==='red').length, amber = dq.filter(i=>i.sev==='amber').length;
-  add('Data Quality Status', red?'bad':(amber?'warn':'ok'), red+' critical, '+amber+' warning(s)');
-  const b = mstMonthBounds(from.slice(0,7)); const isMonth = (from===b.from && to===b.to);
-  const closed = isMonth ? isPeriodClosed(from) : (DB.closedPeriods.length>0 && mstMonthsInRange(from,to).every(ym=>isPeriodClosed(ym+'-01')));
-  add('Month-End Closing Status', closed?'ok':'warn', closed ? 'Period is closed' : 'Period is not closed yet — figures can still change');
-  return out;
-}
-function mstMonthsInRange(from,to){ const out=[]; let ym=from.slice(0,7); const end=to.slice(0,7); let guard=0; while(ym<=end && guard++<600){ out.push(ym); const [y,m]=ym.split('-').map(Number); ym = new Date(Date.UTC(y,m,1)).toISOString().slice(0,7); } return out; }
-function mstClosedMonthIntegrity(to){
-  const issues = [], notes = [];
-  (DB.closedPeriods||[]).filter(ym=>ym<=to.slice(0,7)).forEach(ym=>{
-    const closeEntry = (DB.auditLog||[]).find(a=>a.action==='MONTH_CLOSE' && (a.details||'').startsWith(ym+' '));
-    const reopenEntry = (DB.auditLog||[]).find(a=>a.action==='REOPEN_PERIOD' && (a.details||'').startsWith(ym+' '));
-    if(!closeEntry || (reopenEntry && reopenEntry.ts>closeEntry.ts)) return;
-    const late = DB.transactions.filter(t=>t.date.slice(0,7)===ym && t.createdAt && t.createdAt>closeEntry.ts);
-    if(late.length) issues.push(ym+': '+late.length+' transaction(s) dated in this closed month were created after it was closed');
-    const rev = DB.transactions.filter(t=>t.date.slice(0,7)===ym && t.reversed && t.modifiedAt && t.modifiedAt>closeEntry.ts);
-    if(rev.length) notes.push(ym+': '+rev.length+' entr'+(rev.length>1?'ies':'y')+' reversed after closing (correction by reversal is the permitted method)');
-  });
-  return {issues, notes};
-}
-function mstValidate(from, to){
-  const items = [];
-  const add = (label, sev, ok, detail)=>items.push({label, sev, ok, detail});
-  const cons = mstConsolidatedData(from,to);
-  const controls = mstControlChecks(from,to,cons);
-  const tb = controls.find(c=>c.label==='Trial Balance Status');
-  add('Trial Balance tallies', 'red', tb.status==='ok', tb.detail);
-  // cash never negative on any date in the period (and at period end)
-  let minCash = accountBalance('CASH',{upToDate:mstDayBefore(from)}), minDate = mstDayBefore(from);
-  Array.from(new Set(DB.transactions.filter(t=>t.date>=from&&t.date<=to).map(t=>t.date))).sort().slice(0,500).forEach(d=>{ const b=accountBalance('CASH',{upToDate:d}); if(b<minCash){ minCash=b; minDate=d; } });
-  add('Cash is not negative', 'red', minCash>=-0.005, minCash>=-0.005 ? 'Lowest cash in the period '+rupee(minCash) : 'Cash was '+rupee(minCash)+' on '+fmtDate(minDate));
-  const bankClose = accountBalance('BANK',{upToDate:to});
-  add('Bank balance is valid', 'red', bankClose>=-0.005, 'Bank balance at period end '+rupee(bankClose));
-  const members = activeMembers();
-  const mdata = members.map(m=>mstMemberData(m.id,from,to));
-  const sBad = mdata.filter(d=>d && (Math.abs(d.savings.diff)>=0.5 || Math.abs(d.checks.runningSavingsDiff)>=0.5));
-  add('Savings balances reconcile', 'red', sBad.length===0 && Math.abs(cons.savings.diff)<0.5, sBad.length ? sBad.length+' member statement(s) do not reconcile with the savings ledger' : 'Every member\'s opening + movement = closing');
-  const lBad = mdata.filter(d=>d && (d.checks.loanDiffs.some(x=>Math.abs(x)>=0.5) || Math.abs(d.checks.runningLoanDiff)>=0.5 || Math.abs(d.checks.loanSectionVsLedger)>=0.5));
-  add('Loan outstanding reconciles', 'red', lBad.length===0 && Math.abs(cons.loans.diff)<0.5, lBad.length ? lBad.length+' member statement(s) do not reconcile with the loan ledger' : 'Every loan\'s opening + movement = closing');
-  const orphan = DB.loans.filter(l=>!DB.members.some(m=>m.id===l.memberId));
-  add('No orphan member loans', 'red', orphan.length===0, orphan.length ? orphan.length+' loan(s) belong to a member who does not exist ('+orphan.slice(0,3).map(l=>l.id).join(', ')+')' : 'All loans belong to a member');
-  const seen = new Set(), dup = [];
-  DB.loans.forEach(l=>{ if(seen.has(l.id)) dup.push(l.id); seen.add(l.id); });
-  add('No duplicate loan IDs', 'red', dup.length===0, dup.length ? 'Duplicate: '+dup.join(', ') : 'All loan IDs are unique');
-  const bad = DB.transactions.filter(t=>t.date<=to && (!mstValidDate(t.date) || !(t.amount>0) || !isFinite(t.amount) || !t.debit || !t.credit || t.debit===t.credit));
-  add('No invalid transactions', 'red', bad.length===0, bad.length ? bad.length+' transaction(s) have a missing/invalid date, amount or account' : 'All transactions are well-formed');
-  const dateOk = mstValidDate(from) && mstValidDate(to) && from<=to;
-  add('Month-end date is valid', 'red', dateOk, dateOk ? 'Period '+fmtDate(from)+' to '+fmtDate(to) : 'Invalid From/To date');
-  const future = dateOk && to>=todayStr();
-  add('Period is complete', 'amber', !future, future ? 'The period has not ended yet — figures are not final' : 'Period has ended');
-  const integ = mstClosedMonthIntegrity(to);
-  add('Closed-month transactions not improperly altered', 'red', integ.issues.length===0, integ.issues.length ? integ.issues.join('; ') : ('No transaction was added to a closed month after closing'+(integ.notes.length?(' ('+integ.notes.join('; ')+')'):'')));
-  const h = mstHistEntry(from,to);
-  if(h && h.fingerprint){ const fp = mstFingerprint(from,to); add('Figures unchanged since first generated', 'amber', fp===h.fingerprint, fp===h.fingerprint ? 'Same figures as when first generated on '+fmtDate((h.firstGeneratedAt||'').slice(0,10)) : 'Figures differ from the first generation (a backdated entry or a reopened period may have changed this month)'); }
-  const dqc = controls.find(c=>c.label==='Data Quality Status');
-  add('Data Quality — no critical issues', 'red', dqc.status!=='bad', dqc.detail);
-  const critical = items.filter(i=>!i.ok && i.sev==='red');
-  return {items, critical, warnings: items.filter(i=>!i.ok && i.sev==='amber'), cons, controls, mdata};
-}
-
-/* ---- statement history (record of what was generated / printed / shared / sent) ----
-   Only metadata is stored (counts, dates, check result, a fingerprint of the key figures). The
-   statements themselves are NEVER stored: they are regenerated on demand from the ledger, so a
-   closed month can be reproduced later without duplicating any transaction record. */
-function mstHistKey(from,to){ return from+'_'+to; }
-function mstHistEntry(from,to){ return (DB.statementHistory||[]).find(h=>h.key===mstHistKey(from,to)); }
-function mstGenerate(from, to){
-  if(!DB.statementHistory) DB.statementHistory = [];
-  const v = mstValidate(from,to);
-  const fp = mstFingerprint(from,to);
-  const now = nowStamp(); const b = mstMonthBounds(from.slice(0,7));
-  const closed = v.controls.find(c=>c.label==='Month-End Closing Status').status==='ok';
-  let h = mstHistEntry(from,to);
-  if(!h){
-    h = {key:mstHistKey(from,to), from, to, label:mstPeriodLabel(from,to), ym:(from===b.from&&to===b.to)?from.slice(0,7):'',
-      firstGeneratedAt:now, generatedCount:0, printedCount:0, sharedCount:0, printedAt:'', sharedAt:'', sentAt:'', sentBy:'', fingerprint:fp, fingerprintChanged:false};
-    DB.statementHistory.push(h);
-  } else if(h.fingerprint!==fp){ h.fingerprintChanged = true; }
-  h.lastGeneratedAt = now; h.generatedCount++; h.members = v.mdata.length; h.statements = v.mdata.length + 1;
-  h.checksPassed = v.critical.length===0; h.criticalCount = v.critical.length; h.closed = closed; h.generatedBy = DB.settings.currentUserName;
-  logAudit('MONTHLY_STATEMENTS_GENERATED', h.label+': '+h.members+' member statement(s) + consolidated; accounting checks '+(h.checksPassed?'passed':'FAILED ('+h.criticalCount+' critical)')+'; month '+(closed?'closed':'not closed')+(h.fingerprintChanged?'; figures differ from first generation':''));
-  saveDB();
-  return h;
-}
-function mstEnsureGenerated(from,to){ return mstHistEntry(from,to) || mstGenerate(from,to); }
-function mstMark(kind, n){
-  const u = mstUI(); const h = mstEnsureGenerated(u.from,u.to); const now = nowStamp();
-  if(kind==='printed'){ h.printedAt = now; h.printedCount += (n||1); logAudit('MONTHLY_STATEMENTS_PRINTED', h.label+': print dialog opened for '+(n||1)+' statement(s)'); }
-  if(kind==='shared'){ h.sharedAt = now; h.sharedCount += (n||1); logAudit('MONTHLY_STATEMENTS_SHARED', h.label+': WhatsApp/Email link opened ('+(n||1)+')'); }
-  saveDB();
-}
-function mstNoteShared(){ try{ mstMark('shared',1); }catch(e){} }
-function mstStatusBadges(h){
-  if(!h) return badge('Not generated','amber');
-  return [badge('Generated','green'), h.printedAt?badge('Printed','green'):badge('Not printed','grey'), h.sharedAt?badge('Shared','green'):badge('Not shared','grey'), h.sentAt?badge('Sent','green'):badge('Not sent','grey')].join(' ');
-}
-function markMonthlyStatementsSent(){
-  const u = mstUI(); const ym = monthKey(todayStr());
-  const validPeriod = mstValidDate(u.from) && mstValidDate(u.to) && u.from<=u.to;
-  if(validPeriod){
-    const h = mstEnsureGenerated(u.from,u.to); h.sentAt = nowStamp(); h.sentBy = DB.settings.currentUserName;
-  }
-  // The current month's reminder is cleared ONLY when the period marked as sent is the one
-  // currently required (the previous completed month). Marking any other (historical) period
-  // updates just that period's history record.
-  const reqB = mstMonthBounds(mstPrevMonthKey(todayStr()));
-  const isRequiredPeriod = validPeriod && u.from===reqB.from && u.to===reqB.to;
-  if(isRequiredPeriod) DB.settings.lastMonthlyStatementsYM = ym;
-  logAudit('MONTHLY_STATEMENTS_SENT', 'Monthly Savings & Loan statements marked as sent'+(validPeriod?(' for '+mstPeriodLabel(u.from,u.to)):'')+' ('+activeMembers().length+' member(s))'+(isRequiredPeriod?'; reminder cleared for '+ym+'.':'; current-month reminder unchanged.'));
-  flash('ok','Marked as sent — recorded in the statement history and audit trail.'); render();
-}
-// concise WhatsApp/Email text — presentation only; the printed statement never uses this text.
-function mstMemberText(d){
-  const p = d.position, lines = [(DB.profile.name||'SHG')+' — '+aiT('Monthly Statement','मासिक विवरण')+' '+mstPeriodLabel(d.from,d.to), d.member.name+' ('+d.member.id+'), '+aiT('as on','दिनांक')+' '+fmtDate(d.to), '',
-    aiT('Savings','बचत')+': '+aiT('Opening','प्रारंभिक')+' '+rupee(d.savings.open)+', '+aiT('Deposited','जमा')+' '+rupee(d.savings.dep)+', '+aiT('Withdrawn','निकासी')+' '+rupee(d.savings.wd)+', '+aiT('Closing','अंतिम')+' '+rupee(d.savings.close)];
-  d.loans.forEach(l=>lines.push(aiT('Loan','ऋण')+' '+l.loan.id+': '+aiT('Principal outstanding','मूलधन शेष')+' '+rupee(l.prin.close)+', '+aiT('Repaid this period','इस अवधि में चुकाया')+' '+rupee(l.prin.rep)+' + '+aiT('Interest','ब्याज')+' '+rupee(l.int.paid)+(l.inst.closeOverdue>0.5?(', '+aiT('Overdue','अतिदेय')+' '+rupee(l.inst.closeOverdue)):'')+(l.inst.next?(', '+aiT('Next due','अगली देय तिथि')+' '+fmtDate(l.inst.next)):'')));
-  lines.push('', aiT('Loan principal payable to SHG','एसएचजी को देय ऋण मूलधन')+': '+rupee(p.loanPrincipal)+'  |  '+aiT('Interest due','देय ब्याज')+': '+rupee(p.interestDue));
-  return lines.join('\n');
-}
-
-/* ---- document rendering (print-ready) ---- */
-function mstA(n){ return rightCell(rupee(n||0)); }
-function mstT(headers, rows, opts){
-  opts = opts||{};
-  let h = `<table class="stmt-table${opts.cls?(' '+opts.cls):''}"><thead><tr>${headers.map((x,i)=>`<th${(opts.num&&opts.num.includes(i))?' class="num"':''}>${esc(x)}</th>`).join('')}</tr></thead><tbody>`;
-  rows.forEach(r=>{
-    const bold = r.bold; const cells = r.cells || r;
-    h += '<tr'+(bold?' class="stmt-total"':'')+'>' + cells.map(c=>{
-      if(typeof c==='string' && c.startsWith('§R§')) return `<td class="num">${c.slice(3)}</td>`;
-      return `<td>${c}</td>`;
-    }).join('') + '</tr>';
-  });
-  return h+'</tbody></table>';
-}
-function mstShgHeaderHTML(){
-  const p = DB.profile, b = (p.banks||[])[0];
-  const loc = [p.village,p.gp,p.block,p.district,p.state].filter(Boolean).map(esc).join(' / ');
-  return `<div class="stmt-shg"><div class="stmt-shgname">${esc(p.name||aiT('Self Help Group','स्वयं सहायता समूह'))}</div>
-    <div>${loc || '&nbsp;'}</div>
-    <div class="stmt-small">${aiT('Village / GP / Block / District / State','गाँव / ग्राम पंचायत / ब्लॉक / जिला / राज्य')}${p.shgId?(' &nbsp;|&nbsp; '+aiT('SHG ID','एसएचजी आईडी')+': '+esc(p.shgId)):''}${b?(' &nbsp;|&nbsp; '+aiT('Bank','बैंक')+': '+esc(b.bank||'')+(b.accno?(' A/c '+esc(b.accno)):'')):''}</div></div>`;
-}
-function mstKV(rows){ return mstT([aiT('Particular','विवरण'),aiT('Details','ब्यौरा')], rows.map(r=>[esc(r[0]), r[2]?r[1]:esc(r[1]||'—')]), {cls:'stmt-kv'}); }
-function mstMemberDocHTML(d){
-  const m = d.member, lbl = mstPeriodLabel(d.from,d.to);
-  const P = aiT('Particular','विवरण'), AMT = aiT('Amount (₹)','राशि (₹)');
-  let h = `<section class="stmt-page stmt-portrait">${mstShgHeaderHTML()}
-    <h3 class="stmt-title">${aiT('MEMBER MONTHLY STATEMENT','सदस्य मासिक विवरण')}</h3>
-    <div class="stmt-meta"><span>${aiT('Month','माह')}: <b>${esc(lbl)}</b></span><span>${aiT('Financial Year','वित्तीय वर्ष')}: <b>${esc(mstFYLabel(d.from))}</b></span><span>${aiT('Period','अवधि')}: ${esc(fmtDate(d.from))} – ${esc(fmtDate(d.to))}</span></div>`;
-  h += `<h4>${aiT('Member Details','सदस्य विवरण')}</h4>` + mstKV([
-    [aiT('Member ID','सदस्य आईडी'), m.id], [aiT('Member Name','सदस्य का नाम'), m.name], [aiT('Father\'s/Husband\'s Name','पिता/पति का नाम'), m.fatherHusband],
-    [aiT('Date of Joining','जुड़ने की तिथि'), m.doj?fmtDate(m.doj):(m.joinDate?fmtDate(m.joinDate):'')], [aiT('Mobile','मोबाइल'), m.mobile]]);
-  const s = d.savings;
-  h += `<h4>${aiT('Savings Statement','बचत विवरण')}</h4>` + mstT([P,AMT],[
-    [aiT('Opening Savings Balance','प्रारंभिक बचत शेष'), mstA(s.open)], [aiT('Savings Deposited During Month','माह में जमा बचत'), mstA(s.dep)],
-    [aiT('Savings Withdrawn During Month','माह में निकाली गई बचत'), mstA(s.wd)], [aiT('Other Savings Adjustments (reversals / brought-forward)','अन्य बचत समायोजन (उलटाव / आगे लाया गया)'), mstA(s.adj)],
-    {cells:[aiT('Closing Savings Balance','अंतिम बचत शेष'), mstA(s.close)], bold:true}], {num:[1]});
-  if(!d.loans.length) h += `<h4>${aiT('Loan Statement','ऋण विवरण')}</h4><p class="stmt-small">${aiT('No loan outstanding or transacted in this period.','इस अवधि में कोई ऋण बकाया या लेन-देन नहीं।')}</p>`;
-  d.loans.forEach(L=>{
-    const ln = L.loan;
-    h += `<div class="stmt-loan"><h4>${aiT('Loan','ऋण')} ${esc(ln.id)}</h4>` + mstKV([
-      [aiT('Loan ID','ऋण आईडी'), ln.id], [aiT('Loan Date','ऋण तिथि'), fmtDate(ln.disbursementDate||ln.sanctionDate)], [aiT('Purpose','उद्देश्य'), ln.purpose],
-      [aiT('Principal Amount','मूलधन राशि'), rupee(ln.principal)], [aiT('Interest Rate','ब्याज दर'), (ln.interestRate||0)+'% '+aiT('p.a.','वार्षिक')],
-      [aiT('Interest Method','ब्याज पद्धति'), (ln.interestMethod==='reducing')?aiT('Reducing balance','घटते शेष पर'):aiT('Flat','फ्लैट')],
-      [aiT('Instalments','किस्तें'), String(ln.instalments||'')], [aiT('Frequency','आवृत्ति'), ln.frequency||'Monthly'], [aiT('Loan Status','ऋण स्थिति'), L.status]]);
-    h += `<h5>${aiT('Monthly Loan Movement (Principal)','मासिक ऋण गतिविधि (मूलधन)')}</h5>` + mstT([P,AMT],[
-      [aiT('Opening Principal Outstanding','प्रारंभिक मूलधन शेष'), mstA(L.prin.open)], [aiT('Principal Disbursed During Month','माह में वितरित मूलधन'), mstA(L.prin.disb)],
-      [aiT('Principal Repaid During Month','माह में चुकाया मूलधन'), mstA(L.prin.rep)], [aiT('Reversal Adjustments, if any','उलटाव समायोजन, यदि कोई'), mstA(L.prin.adj)],
-      {cells:[aiT('Closing Principal Outstanding','अंतिम मूलधन शेष'), mstA(L.prin.close)], bold:true}], {num:[1]});
-    h += `<h5>${aiT('Interest','ब्याज')}</h5>` + mstT([P,AMT],[
-      [aiT('Opening Interest Due','प्रारंभिक देय ब्याज'), mstA(L.int.open)], [aiT('Interest Accrued/Due During Month','माह में देय ब्याज'), mstA(L.int.accrued)],
-      [aiT('Interest Paid During Month','माह में चुकाया ब्याज'), mstA(L.int.paid)],
-      [aiT('Interest payments reversed during month','माह में उलटे गए ब्याज भुगतान'), mstA(L.int.reversed)],
-      [aiT('Interest Adjustment, if any (reversal / advance — derived)','ब्याज समायोजन, यदि कोई (उलटाव / अग्रिम — व्युत्पन्न)'), mstA(L.int.adj)],
-      {cells:[aiT('Closing Interest Due','अंतिम देय ब्याज'), mstA(L.int.close)], bold:true}], {num:[1]});
-    h += `<h5>${aiT('Instalment / Due Information','किस्त / देय जानकारी')}</h5>` + mstT([P,AMT],[
-      [aiT('Instalment(s) falling due during month','माह में देय किस्तें'), esc(String(L.inst.count))], [aiT('Principal due','देय मूलधन'), mstA(L.inst.prin)], [aiT('Interest due','देय ब्याज'), mstA(L.inst.int)],
-      [aiT('Total due','कुल देय'), mstA(L.inst.total)], [aiT('Principal paid','चुकाया मूलधन'), mstA(L.inst.paidPrin)], [aiT('Interest paid','चुकाया ब्याज'), mstA(L.inst.paidInt)],
-      [aiT('Arrears carried forward (opening overdue)','आगे लाया गया बकाया (प्रारंभिक अतिदेय)'), mstA(L.inst.arrearsBF)],
-      {cells:[aiT('Closing overdue amount (Principal + Interest)','अंतिम अतिदेय राशि (मूलधन + ब्याज)'), mstA(L.inst.closeOverdue)], bold:true},
-      [aiT('— of which Principal','— जिसमें मूलधन'), mstA(L.inst.closeOverduePrin)], [aiT('— of which Interest','— जिसमें ब्याज'), mstA(L.inst.closeOverdueInt)],
-      [aiT('Next due date','अगली देय तिथि'), L.inst.next?esc(fmtDate(L.inst.next)):'—']], {num:[1]});
-    h += `</div>`;
-  });
-  h += `<h4>${aiT('Transaction Details','लेन-देन विवरण')}</h4>`;
-  if(!d.rows.length) h += `<p class="stmt-small">${aiT('No transactions during this period.','इस अवधि में कोई लेन-देन नहीं।')}</p>`;
-  else {
-    const tot = d.rows.reduce((a,r)=>({sav:a.sav+r.sav,prin:a.prin+r.prin,int:a.int+r.int,other:a.other+r.other}),{sav:0,prin:0,int:0,other:0});
-    h += mstT([aiT('Date','तिथि'),aiT('Particulars','विवरण'),aiT('Savings (+Dep / −Wd)','बचत (+जमा / −निकासी)'),aiT('Loan Principal (+Disb / −Repaid)','ऋण मूलधन (+वितरण / −चुकौती)'),aiT('Interest Paid','ब्याज भुगतान'),aiT('Other','अन्य'),aiT('Savings Balance','बचत शेष'),aiT('Loan Principal Balance','ऋण मूलधन शेष')],
-      d.rows.map(r=>[esc(fmtDate(r.date)), esc(r.particulars), mstA(r.sav), mstA(r.prin), mstA(r.int), mstA(r.other), mstA(r.savBal), mstA(r.loanBal)])
-      .concat([{cells:[ '', aiT('Total for the period','अवधि का कुल'), mstA(tot.sav), mstA(tot.prin), mstA(tot.int), mstA(tot.other), '', ''], bold:true}]), {num:[2,3,4,5,6,7], cls:'stmt-txn'});
-  }
-  const p = d.position;
-  h += `<h4>${aiT('Member Financial Position as at Month-End','माह-अंत पर सदस्य की वित्तीय स्थिति')} (${esc(fmtDate(d.to))})</h4>` + mstT([P,AMT],[
-    [aiT('Savings Balance (payable by SHG to member)','बचत शेष (एसएचजी द्वारा सदस्य को देय)'), mstA(p.savings)],
-    [aiT('Total Loan Principal Outstanding','कुल ऋण मूलधन शेष'), mstA(p.loanPrincipal)], [aiT('Interest Due','देय ब्याज'), mstA(p.interestDue)],
-    {cells:[aiT('Total Amount Payable to SHG (Principal + Interest)','एसएचजी को देय कुल राशि (मूलधन + ब्याज)'), mstA(p.payableToShg)], bold:true},
-    [aiT('Net Member Position — derived figure for information only (Savings − Amount Payable to SHG)','सदस्य की शुद्ध स्थिति — केवल जानकारी हेतु व्युत्पन्न (बचत − एसएचजी को देय)'), mstA(p.derivedNet)]], {num:[1]});
-  h += `<p class="stmt-note">${aiT('Loan outstanding is an amount payable by the member to the SHG. Savings balance is an amount payable by the SHG to the member, subject to the SHG\'s rules and records.','ऋण शेष सदस्य द्वारा एसएचजी को देय राशि है। बचत शेष एसएचजी द्वारा सदस्य को देय राशि है, जो एसएचजी के नियमों और अभिलेखों के अधीन है।')}</p>`;
-  h += `<p class="stmt-small">${aiT('Prepared from the SHG\'s books of account. Generated on','एसएचजी की लेखा पुस्तकों से तैयार। तैयार किया गया')} ${esc(fmtDate(todayStr()))}.</p></section>`;
-  return h;
-}
-function mstCertificationHTML(){
-  const p = DB.profile;
-  return `<h4>${aiT('Certification','प्रमाणन')}</h4><p>${aiT('We certify that the above statement has been prepared from the books and records of the Self Help Group for the month shown above and represents the transactions recorded in the SHG\'s accounting system.','हम प्रमाणित करते हैं कि उपरोक्त विवरण स्वयं सहायता समूह की लेखा पुस्तकों और अभिलेखों से ऊपर दर्शाए माह के लिए तैयार किया गया है और यह समूह की लेखा प्रणाली में दर्ज लेन-देन को दर्शाता है।')}</p>` +
-    mstT([aiT('Designation','पदनाम'),aiT('Name','नाम'),aiT('Signature','हस्ताक्षर')],[
-      [aiT('President','अध्यक्ष'), esc(p.president||''), '<div class="stmt-sign"></div>'], [aiT('Secretary','सचिव'), esc(p.secretary||''), '<div class="stmt-sign"></div>'],
-      [aiT('Treasurer','कोषाध्यक्ष'), esc(p.treasurer||''), '<div class="stmt-sign"></div>'],
-      [aiT('Date','तिथि'), '', '<div class="stmt-sign"></div>'], [aiT('Place','स्थान'), esc(p.village||''), '<div class="stmt-sign"></div>']], {cls:'stmt-sig'});
-}
-function mstControlTableHTML(controls){
-  const sym = {ok:'✓ '+aiT('Reconciled','मिलान'), warn:'⚠ '+aiT('Attention Required','ध्यान आवश्यक'), bad:'✕ '+aiT('Difference Found','अंतर पाया गया')};
-  return mstT([aiT('Control','नियंत्रण'),aiT('Status','स्थिति'),aiT('Detail','विवरण')], controls.map(c=>[esc(c.label), `<span class="stmt-st ${c.status}">${sym[c.status]}</span>`, esc(c.detail)]), {cls:'stmt-ctl'});
-}
-function mstConsolidatedDocHTML(c, controls){
-  const lbl = mstPeriodLabel(c.from,c.to), P = aiT('Particular','विवरण'), AMT = aiT('Amount (₹)','राशि (₹)');
-  const s = c.savings, l = c.loans, f = c.funds, rp = c.rp;
-  let h = `<section class="stmt-page stmt-landscape">${mstShgHeaderHTML()}
-    <h3 class="stmt-title">${aiT('SHG CONSOLIDATED MONTHLY STATEMENT','एसएचजी समेकित मासिक विवरण')}</h3>
-    <div class="stmt-meta"><span>${aiT('Month','माह')}: <b>${esc(lbl)}</b></span><span>${aiT('Financial Year','वित्तीय वर्ष')}: <b>${esc(mstFYLabel(c.from))}</b></span><span>${aiT('Period','अवधि')}: ${esc(fmtDate(c.from))} – ${esc(fmtDate(c.to))}</span><span>${aiT('Active members','सक्रिय सदस्य')}: ${c.memberCount}</span></div>`;
-  h += `<div class="stmt-cols"><div>
-    <h4>A. ${aiT('Member Savings Summary','सदस्य बचत सारांश')}</h4>` + mstT([P,AMT],[
-      [aiT('Opening Member Savings','प्रारंभिक सदस्य बचत'), mstA(s.open)], [aiT('Savings During Month','माह में बचत'), mstA(s.dep)], [aiT('Withdrawals During Month','माह में निकासी'), mstA(s.wd)],
-      [aiT('Reversals / brought-forward adjustments','उलटाव / आगे लाए गए समायोजन'), mstA(s.adj)], {cells:[aiT('Closing Member Savings','अंतिम सदस्य बचत'), mstA(s.close)], bold:true}], {num:[1]}) +
-    `<h4>B. ${aiT('Internal Loan Summary','आंतरिक ऋण सारांश')}</h4>` + mstT([P,AMT],[
-      [aiT('Opening Loan Outstanding','प्रारंभिक ऋण शेष'), mstA(l.open)], [aiT('New Loans During Month','माह में नए ऋण'), mstA(l.disb)], [aiT('Principal Repaid','चुकाया मूलधन'), mstA(l.rep)],
-      [aiT('Reversal adjustments','उलटाव समायोजन'), mstA(l.adj)], {cells:[aiT('Closing Loan Outstanding','अंतिम ऋण शेष'), mstA(l.close)], bold:true},
-      [aiT('Interest Received','प्राप्त ब्याज'), mstA(l.interestReceived)], [aiT('Interest Outstanding (due & unpaid)','बकाया ब्याज (देय एवं अदत्त)'), mstA(l.interestOutstanding)],
-      [aiT('Overdue Principal','अतिदेय मूलधन'), mstA(l.overduePrincipal)], [aiT('Overdue Interest','अतिदेय ब्याज'), mstA(l.overdueInterest)]], {num:[1]}) +
-    `<h4>C. ${aiT('Other Funds (shown separately — borrowed funds are not added to member savings)','अन्य निधियाँ (अलग दर्शाई गई — उधार निधि को सदस्य बचत में नहीं जोड़ा गया)')}</h4>` + mstT([P,AMT],[
-      [aiT('CIF Outstanding','सीआईएफ बकाया'), mstA(f.cif)], [aiT('Revolving Fund','रिवॉल्विंग फंड'), mstA(f.rf)],
-      [aiT('Corpus / Own Funds (Savings + Capital Fund + Revolving Fund)','कोष / स्वयं की निधि (बचत + पूंजी निधि + रिवॉल्विंग फंड)'), mstA(f.corpus)],
-      [aiT('Bank Term Loan','बैंक सावधि ऋण'), mstA(f.tl)], [aiT('Bank Cash Credit','बैंक कैश क्रेडिट'), mstA(f.cc)], [aiT('Other Liabilities','अन्य देनदारियाँ'), mstA(f.otherLiab)]], {num:[1]}) +
-    `</div><div>`;
-  const cols = rp.cols, CL = {CASH:aiT('Cash','नकद'),BANK:aiT('Bank','बैंक'),UPI:'UPI'};
-  const rowOf = (label, o)=>[label].concat(cols.map(cn=>mstA(o[cn]))).concat([mstA(cols.reduce((a,cn)=>a+(o[cn]||0),0))]);
-  const sumRow = (label, o)=>({cells:rowOf(label,o), bold:true});
-  const hdr = [P].concat(cols.map(cn=>CL[cn])).concat([aiT('Total','कुल')]);
-  const nums = cols.map((_,i)=>i+1).concat([cols.length+1]);
-  const rLab = {sav:'Member Savings',loanPrin:'Loan Repayment – Principal',interest:'Interest Received',cifrf:'CIF / RF Receipts',bankDraw:'Bank Loan Drawal',capital:'Capital / Opening Balance Introduced',otherRec:'Other Receipts (fines, donations, bank interest, etc.)'};
-  const rHi = {sav:'सदस्य बचत',loanPrin:'ऋण चुकौती – मूलधन',interest:'प्राप्त ब्याज',cifrf:'सीआईएफ / आरएफ प्राप्तियाँ',bankDraw:'बैंक ऋण आहरण',capital:'पूंजी / प्रारंभिक शेष',otherRec:'अन्य प्राप्तियाँ (जुर्माना, दान, बैंक ब्याज आदि)'};
-  const pLab = {disb:'Member Loan Disbursement',wd:'Savings Withdrawal',bankRepay:'Bank Loan Repayment',bankInt:'Bank Loan Interest Paid',cifrfRepay:'CIF / RF Repayment',expenses:'Expenses',bankCharges:'Bank Charges',capitalPay:'Capital Returned',otherPay:'Other Payments'};
-  const pHi = {disb:'सदस्य ऋण वितरण',wd:'बचत निकासी',bankRepay:'बैंक ऋण चुकौती',bankInt:'बैंक ऋण ब्याज भुगतान',cifrfRepay:'सीआईएफ / आरएफ चुकौती',expenses:'व्यय',bankCharges:'बैंक शुल्क',capitalPay:'पूंजी वापसी',otherPay:'अन्य भुगतान'};
-  const rrows = [{cells:rowOf(aiT('Opening Balance','प्रारंभिक शेष'), rp.open), bold:true}];
-  Object.keys(rLab).forEach(k=>rrows.push(rowOf(aiT(rLab[k],rHi[k]), rp.rec[k])));
-  rrows.push(sumRow(aiT('Total Receipts','कुल प्राप्तियाँ'), rp.totRec));
-  Object.keys(pLab).forEach(k=>rrows.push(rowOf(aiT(pLab[k],pHi[k]), rp.pay[k])));
-  rrows.push(sumRow(aiT('Total Payments','कुल भुगतान'), rp.totPay));
-  rrows.push(rowOf(aiT('Cash ↔ Bank transfers in (contra)','नकद ↔ बैंक अंतरण प्राप्त'), rp.contraIn));
-  rrows.push(rowOf(aiT('Cash ↔ Bank transfers out (contra)','नकद ↔ बैंक अंतरण भेजा'), rp.contraOut));
-  rrows.push(sumRow(aiT('Closing Balance','अंतिम शेष'), rp.close));
-  const totalFunds = mstR2(cols.reduce((a,cn)=>a+rp.close[cn],0));
-  h += `<h4>${aiT('Monthly Receipts &amp; Payments Summary','मासिक प्राप्ति एवं भुगतान सारांश')}</h4>` + mstT(hdr, rrows, {num:nums}) +
-    `<p class="stmt-small">${aiT('Closing Cash','अंतिम नकद')}: <b>${rupee(rp.close.CASH)}</b> &nbsp; ${aiT('Closing Bank','अंतिम बैंक')}: <b>${rupee(rp.close.BANK)}</b> &nbsp; ${aiT('Total Closing Funds','कुल अंतिम निधि')}: <b>${rupee(totalFunds)}</b></p>` +
-    `</div></div>`;
-  h += `<h4>${aiT('Accounting Control Check','लेखा नियंत्रण जाँच')}</h4>` + mstControlTableHTML(controls);
-  h += mstCertificationHTML() + `</section>`;
-  return h;
-}
-function mstControlSummaryHTML(v, from, to){
-  const c = v.cons, mem = v.mdata;
-  const sumOpen = mstR2(mem.reduce((a,d)=>a+d.savings.open,0)), sumClose = mstR2(mem.reduce((a,d)=>a+d.savings.close,0));
-  const sumLoanClose = mstR2(mem.reduce((a,d)=>a+d.position.loanPrincipal,0)), sumInt = mstR2(mem.reduce((a,d)=>a+d.position.interestDue,0));
-  const okS = Math.abs(sumClose-c.savings.close)<0.5, okL = Math.abs(sumLoanClose-c.loans.close)<0.5;
-  const st = (ok, warnTxt)=>`<span class="stmt-st ${ok?'ok':'warn'}">${ok?'✓ '+aiT('Agrees','मेल खाता है'):'⚠ '+warnTxt}</span>`;
-  let h = `<section class="stmt-page stmt-portrait">${mstShgHeaderHTML()}<h3 class="stmt-title">${aiT('MONTHLY STATEMENT CONTROL SUMMARY','मासिक विवरण नियंत्रण सारांश')}</h3>
-    <div class="stmt-meta"><span>${aiT('Month','माह')}: <b>${esc(mstPeriodLabel(from,to))}</b></span><span>${aiT('Member statements','सदस्य विवरण')}: ${mem.length}</span></div>`;
-  h += mstT([aiT('Control','नियंत्रण'),aiT('Sum of all member statements','सभी सदस्य विवरणों का योग'),aiT('Accounting records (ledger)','लेखा अभिलेख (खाता-बही)'),aiT('Result','परिणाम')],[
-    [aiT('Member savings — closing','सदस्य बचत — अंतिम'), mstA(sumClose), mstA(c.savings.close), st(okS, aiT('Difference','अंतर')+' '+rupee(c.savings.close-sumClose)+' — '+aiT('held for non-active members','गैर-सक्रिय सदस्यों के पास'))],
-    [aiT('Member loan principal — closing','सदस्य ऋण मूलधन — अंतिम'), mstA(sumLoanClose), mstA(c.loans.close), st(okL, aiT('Difference','अंतर')+' '+rupee(c.loans.close-sumLoanClose)+' — '+aiT('non-active members','गैर-सक्रिय सदस्य'))],
-    [aiT('Member savings — opening','सदस्य बचत — प्रारंभिक'), mstA(sumOpen), mstA(c.savings.open), st(Math.abs(sumOpen-c.savings.open)<0.5, aiT('Difference','अंतर')+' '+rupee(c.savings.open-sumOpen))],
-    [aiT('Interest due & unpaid','देय एवं अदत्त ब्याज'), mstA(sumInt), mstA(c.loans.interestOutstanding), st(Math.abs(sumInt-c.loans.interestOutstanding)<0.5, aiT('Difference','अंतर')+' '+rupee(c.loans.interestOutstanding-sumInt))]],
-    {num:[1,2]});
-  h += `<h4>${aiT('Accounting Control Check','लेखा नियंत्रण जाँच')}</h4>` + mstControlTableHTML(v.controls);
-  if(v.critical.length) h += `<div class="stmt-warnbox">${esc(aiT('Statement generation should be reviewed because accounting/data-quality issues were found.','विवरण तैयार करने की समीक्षा की जानी चाहिए क्योंकि लेखा/डेटा-गुणवत्ता संबंधी समस्याएँ पाई गईं।'))}<ul>${v.critical.map(i=>'<li>'+esc(i.label)+' — '+esc(i.detail)+'</li>').join('')}</ul></div>`;
-  h += `</section>`;
-  return h;
-}
-function mstCoverHTML(v, from, to){
-  return `<section class="stmt-page stmt-portrait">${mstShgHeaderHTML()}<h2 class="stmt-cover">${aiT('Monthly Member Statements','मासिक सदस्य विवरण')}</h2>
-    <p class="stmt-cover2">${esc(mstPeriodLabel(from,to))} &nbsp;|&nbsp; ${esc(mstFYLabel(from))}</p>
-    ${mstKV([[aiT('Period','अवधि'), fmtDate(from)+' – '+fmtDate(to)],[aiT('Members covered','शामिल सदस्य'), String(v.mdata.length)],[aiT('Contents','विषय-सूची'), aiT('Consolidated Monthly Statement, one statement per member (each on a new page), Control Summary','समेकित मासिक विवरण, प्रत्येक सदस्य का एक विवरण (नए पृष्ठ पर), नियंत्रण सारांश')],
-      [aiT('Accounting checks','लेखा जाँच'), v.critical.length ? aiT('Issues found — please review before filing','समस्याएँ मिलीं — रिकॉर्ड में रखने से पहले देखें') : aiT('All critical checks passed','सभी महत्वपूर्ण जाँच सफल')],[aiT('Generated on','तैयार किया गया'), fmtDate(todayStr())]])}
-    <p class="stmt-small">${aiT('This is a presentation of the SHG\'s accounting records. It does not change any entry.','यह एसएचजी के लेखा अभिलेखों की प्रस्तुति है। यह किसी प्रविष्टि को नहीं बदलता।')}</p></section>`;
-}
-function mstPrintStyle(label){
-  const s = String((DB.profile.name||'SHG')+' — '+aiT('Monthly Statement','मासिक विवरण')+' — '+label).replace(/[\\"\n\r]/g,' ');
-  return `<style>@page stmtp{size:A4 portrait;margin:17mm 12mm 16mm 12mm;@top-left{content:"${s}";font-size:8pt;color:#444}@bottom-center{content:"${aiT('Page','पृष्ठ')} " counter(page) " ${aiT('of','/')} " counter(pages);font-size:8pt;color:#444}}
-@page stmtl{size:A4 landscape;margin:15mm 12mm 14mm 12mm;@top-left{content:"${s}";font-size:8pt;color:#444}@bottom-center{content:"${aiT('Page','पृष्ठ')} " counter(page) " ${aiT('of','/')} " counter(pages);font-size:8pt;color:#444}}</style>`;
-}
-
-/* ---- screens & actions ---- */
-function mstOpenDoc(kind, memberId, autoPrint, printAnyway){
-  const u = mstUI(), from = u.from, to = u.to;
-  if(!mstValidDate(from) || !mstValidDate(to) || from>to){ flash('error','Select a valid From and To date first.'); render(); return; }
-  const v = mstValidate(from,to);
-  let body = '', title = '';
-  if(kind==='member'){
-    const d = v.mdata.find(x=>x && x.member.id===memberId) || mstMemberData(memberId,from,to);
-    if(!d){ flash('error','Member not found.'); render(); return; }
-    body = mstMemberDocHTML(d); title = d.member.name;
-  } else if(kind==='consolidated'){
-    body = mstConsolidatedDocHTML(v.cons, v.controls); title = 'Consolidated Monthly Statement';
-  } else {
-    body = mstCoverHTML(v,from,to) + mstConsolidatedDocHTML(v.cons, v.controls) + v.mdata.filter(Boolean).map(mstMemberDocHTML).join('') + mstControlSummaryHTML(v,from,to);
-    title = 'All members';
-  }
-  mstEnsureGenerated(from,to);
-  window.__mstCurrent = {kind, memberId:memberId||'', from, to, count: kind==='all' ? v.mdata.length+3 : 1};
-  const warn = (v.critical.length && kind!=='member') ? `<div class="msg err no-print">${esc(aiT('Statement generation should be reviewed because accounting/data-quality issues were found.','विवरण तैयार करने की समीक्षा की जानी चाहिए क्योंकि लेखा/डेटा-गुणवत्ता संबंधी समस्याएँ पाई गईं।'))} (${v.critical.length})</div>` : '';
-  openModal(`<button class="close" onclick="closeModal()">×</button>
-    <div class="row no-print" style="margin-bottom:8px"><button class="btn" onclick="mstDoPrint()">🖨 ${aiT('Print','प्रिंट')}</button><button class="btn secondary" onclick="closeModal()">${aiT('Close','बंद करें')}</button>
-    <span class="hint" style="align-self:center">${esc(title)} — ${esc(mstPeriodLabel(from,to))}. ${aiT('A4 print: choose "Save as PDF" or your printer; keep margins on Default and Headers/footers off.','A4 प्रिंट: "Save as PDF" या प्रिंटर चुनें; मार्जिन Default रखें और Headers/footers बंद रखें।')}</span></div>
-    ${warn}${mstPrintStyle(mstPeriodLabel(from,to))}<div class="stmt-doc">${body}</div>`, true);
-  try{ const md = document.querySelector('#modalRoot .modal'); if(md) md.style.maxWidth = (kind==='member' ? '900px' : '1180px'); }catch(e){}
-  if(printAnyway) logAudit('STATEMENT_PRINT_ANYWAY', mstPeriodLabel(from,to)+': Print All opened despite '+v.critical.length+' critical accounting/data-quality item(s).');
-  if(autoPrint) setTimeout(mstDoPrint, 350);
-}
-function mstDoPrint(){
-  const c = window.__mstCurrent; if(!c) return;
-  if(typeof document!=='undefined' && document.body && !document.body.classList.contains('modal-open')) return; // user closed the preview before the delayed auto-print fired
-  const h = mstEnsureGenerated(c.from,c.to);
-  h.printedAt = nowStamp(); h.printedCount += c.count;
-  logAudit('MONTHLY_STATEMENTS_PRINTED', h.label+': print dialog opened for '+(c.kind==='all'?'all members':(c.kind==='consolidated'?'consolidated statement':'member '+c.memberId))+' (this records that printing was started, not that anything was sent)');
-  saveDB();
-  if(typeof window.print==='function') window.print();
-}
-// Print All Members — validates first; if critical issues exist the user can view them or print anyway.
-function mstPrintAll(){
-  const u = mstUI();
-  if(!mstValidDate(u.from) || !mstValidDate(u.to) || u.from>u.to){ flash('error','Select a valid From and To date first.'); render(); return; }
-  const v = mstValidate(u.from,u.to);
-  if(!v.critical.length){ mstOpenDoc('all','',true); return; }
-  openModal(`<button class="close" onclick="closeModal()">×</button><h3>${aiT('Review Required Before Printing','प्रिंट से पहले समीक्षा आवश्यक')}</h3>
-    <div class="msg err">${esc(aiT('Statement generation should be reviewed because accounting/data-quality issues were found.','विवरण तैयार करने की समीक्षा की जानी चाहिए क्योंकि लेखा/डेटा-गुणवत्ता संबंधी समस्याएँ पाई गईं।'))}</div>
-    <div id="mstErrList" style="display:none">${tbl([aiT('Check','जाँच'),aiT('Problem','समस्या')], v.critical.map(i=>[esc(i.label), esc(i.detail)]))}</div>
-    <p class="hint">${aiT('The app never alters data to make a statement tally. Fix the items, or print anyway — the printout will carry the warning.','ऐप विवरण मिलाने के लिए कभी डेटा नहीं बदलता। इन्हें ठीक करें, या फिर भी प्रिंट करें — प्रिंट में चेतावनी रहेगी।')}</p>
-    <div class="row"><button class="btn secondary" onclick="document.getElementById('mstErrList').style.display='block'">${aiT('View Errors','त्रुटियाँ देखें')}</button><button class="btn danger" onclick="closeModal();mstOpenDoc('all','',true,true)">${aiT('Print Anyway','फिर भी प्रिंट करें')}</button><button class="btn secondary" onclick="closeModal()">${aiT('Cancel','रद्द करें')}</button></div>`);
-}
-function mstGenerateClick(){
-  const u = mstUI();
-  if(!mstValidDate(u.from) || !mstValidDate(u.to) || u.from>u.to){ flash('error','Select a valid From and To date first.'); render(); return; }
-  const h = mstGenerate(u.from,u.to);
-  flash(h.checksPassed?'ok':'warn', 'Monthly statements generated for '+h.label+' — '+h.members+' member statement(s) + consolidated. Accounting checks '+(h.checksPassed?'passed.':'found '+h.criticalCount+' critical item(s) — review before printing.')); render();
-}
-function mstMarkSentClick(){ if(confirm('Mark these statements as SENT to members? Do this only after you have actually sent/handed them over. Printing or sharing alone does not count as sent.')) markMonthlyStatementsSent(); }
-function mstTabsHTML(mode){
-  return `<div class="row no-print" style="margin-bottom:8px"><button class="btn small ${mode==='members'?'':'secondary'}" onclick="go('monthlystatements')">${aiT('Member Statements','सदस्य विवरण')}</button><button class="btn small ${mode==='consolidated'?'':'secondary'}" onclick="go('consolidatedstatement')">${aiT('Consolidated Monthly Statement','समेकित मासिक विवरण')}</button></div>`;
-}
-function mstSelectorHTML(){
-  const u = mstUI(); const fys = financialYearsAvailable();
-  const months = mstSelectableMonths().filter(ym=>!u.fy || String(fyStartYearOf(mstMonthBounds(ym).from))===u.fy);
-  return `<div class="card no-print"><div class="row">
-    <div class="field"><label>Financial Year</label><select onchange="mstSetFY(this.value)">${fys.map(y=>`<option value="${y.value}" ${u.fy===y.value?'selected':''}>${esc(y.label)}</option>`).join('')}</select></div>
-    <div class="field"><label>Month</label><select onchange="mstSetMonth(this.value)">${u.ym?'':'<option value="" selected>Custom range</option>'}${months.map(ym=>`<option value="${ym}" ${u.ym===ym?'selected':''}>${esc(mstMonthLabel(ym))}</option>`).join('')}</select></div>
-    <div class="field"><label>From Date</label><input type="date" value="${esc(u.from)}" onchange="mstSetDate('from',this.value)"></div>
-    <div class="field"><label>To Date</label><input type="date" value="${esc(u.to)}" onchange="mstSetDate('to',this.value)"></div></div>
-    <p class="hint" style="margin:6px 0 0">Statements are produced strictly as at the period end: Opening = balance on the day before From; Closing = balance at To. Today's balances are never used. Default is the previous completed month.</p></div>`;
-}
-function mstHistoryHTML(){
-  const hist = (DB.statementHistory||[]).slice().sort((a,b)=>a.from<b.from?1:-1);
-  if(!hist.length) return `<div class="card"><h3>Statement History</h3><div class="empty">No statements generated yet.</div></div>`;
-  return `<div class="card no-print"><h3>Statement History</h3>${tbl(['Month','Members','Generated','Printed / Shared / Sent','Checks','Month Closed',''], hist.map(h=>[
-    esc(h.label), String(h.members||0), esc(fmtDate((h.lastGeneratedAt||'').slice(0,10)))+(h.generatedCount>1?(' ('+h.generatedCount+'×)'):''),
-    (h.printedAt?badge('Printed '+fmtDate(h.printedAt.slice(0,10)),'green'):badge('Not printed','grey'))+' '+(h.sharedAt?badge('Shared '+fmtDate(h.sharedAt.slice(0,10)),'green'):badge('Not shared','grey'))+' '+(h.sentAt?badge('Sent '+fmtDate(h.sentAt.slice(0,10)),'green'):badge('Not sent','grey')),
-    (h.checksPassed?badge('Passed','green'):badge('Issues','red'))+(h.fingerprintChanged?' '+badge('Figures changed since first generated','amber'):''),
-    h.closed?badge('Closed','green'):badge('Open','amber'),
-    `<button class="btn small secondary" onclick="mstReopenHistory('${esc(h.from)}','${esc(h.to)}')">Open / Regenerate</button>`]))}
-    <p class="hint">Only the record that a statement was generated, printed, shared or sent is kept here — the statements themselves are always regenerated from the ledger, so nothing is duplicated and no earlier accounting data is overwritten.</p></div>`;
-}
-function mstReopenHistory(from,to){ const u = mstUI(); u.from=from; u.to=to; const b=mstMonthBounds(from.slice(0,7)); u.ym=(from===b.from&&to===b.to)?from.slice(0,7):''; u.fy=String(fyStartYearOf(from)); go('monthlystatements'); }
-function mstChecksBannerHTML(v){
-  let h = '';
-  if(v.critical.length) h += `<div class="msg err no-print"><b>${esc(aiT('Statement generation should be reviewed because accounting/data-quality issues were found.','विवरण तैयार करने की समीक्षा की जानी चाहिए क्योंकि लेखा/डेटा-गुणवत्ता संबंधी समस्याएँ पाई गईं।'))}</b><ul style="margin:6px 0 0 18px">${v.critical.map(i=>'<li>'+esc(i.label)+' — '+esc(i.detail)+'</li>').join('')}</ul></div>`;
-  else h += `<div class="msg ok no-print">All critical accounting checks passed for this period.</div>`;
-  if(v.warnings.length) h += `<div class="msg amber no-print">${v.warnings.map(i=>esc(i.label)+' — '+esc(i.detail)).join('<br>')}</div>`;
-  return h;
-}
-function viewMonthlyStatements(){ return mstScreen('members'); }
-function viewConsolidatedStatement(){ return mstScreen('consolidated'); }
-function mstScreen(mode){
-  const members = activeMembers(); const u = mstUI();
-  const alreadySentThisMonth = DB.settings.lastMonthlyStatementsYM===monthKey(todayStr());
-  let html = `<div class="section-title"><div><h2>Monthly Member Statements</h2><div class="hint">Month-wise Savings &amp; Loan Statement – Printable SHG Record</div></div></div>`;
-  html += `<div class="msg info no-print">A printable monthly record for every member and for the whole SHG, generated straight from the books — nothing is entered twice. Workflow: Enter transactions → Validate → Reconcile → Close month → Generate Monthly Statements → Print/Share → Preserve record. WhatsApp and email each need one tap per member to actually send (no page without a server can deliver to someone else's phone or inbox on its own).</div>`;
-  if(alreadySentThisMonth) html += `<div class="msg ok no-print">Already marked as sent for ${esc(monthKey(todayStr()))}. You can still resend to anyone below.</div>`;
-  html += mstTabsHTML(mode);
-  if(!members.length){ html += `<div class="card"><div class="empty">No active members yet.</div></div>`; return html; }
-  html += mstSelectorHTML();
-  if(!mstValidDate(u.from) || !mstValidDate(u.to) || u.from>u.to){ html += `<div class="msg err">Select a valid From and To date.</div>`; return html + mstHistoryHTML(); }
-  const v = mstValidate(u.from,u.to);
-  const h = mstHistEntry(u.from,u.to);
-  html += mstChecksBannerHTML(v);
-  html += `<div class="card no-print"><div class="row" style="justify-content:space-between;align-items:center">
-    <span><b>${esc(mstPeriodLabel(u.from,u.to))}</b> · ${members.length} active member(s) · Statements: ${mstStatusBadges(h)}</span>
-    <span class="row"><button class="btn small" onclick="mstGenerateClick()">Generate Monthly Statements</button>
-    <button class="btn small secondary" onclick="mstPrintAll()">Print All Members – Monthly Statements</button>
-    <button class="btn small secondary" onclick="mstOpenDoc('consolidated')">View Consolidated</button>
-    <button class="btn small secondary" onclick="mstOpenDoc('consolidated','',true)">Print Consolidated</button>
-    <button class="btn secondary small" onclick="mstMarkSentClick()">Mark This Month as Sent</button></span></div></div>`;
-  if(mode==='consolidated'){
-    html += `<div class="card stmt-screen-doc"><div class="stmt-doc">${mstPrintStyle(mstPeriodLabel(u.from,u.to))}${mstConsolidatedDocHTML(v.cons, v.controls)}</div></div>` + mstHistoryHTML();
-    return html;
-  }
-  html += `<div class="card">${tbl(['Member','Mobile','Email','Opening Savings','Closing Savings','Loan O/S (closing)','Overdue (closing)','Statement','Send via WhatsApp','Send via Email'],
-    v.mdata.filter(Boolean).map(d=>{
-      const m = d.member, text = mstMemberText(d);
-      const wa = waLink(m.mobile, text);
-      const mail = mailtoLink(m.email, (DB.profile.name||'SHG')+' — Monthly Statement — '+mstPeriodLabel(d.from,d.to)+' — '+m.name, text);
-      const overdue = mstR2(d.loans.reduce((a,l)=>a+l.inst.closeOverdue,0));
-      return [esc(m.name), esc(m.mobile||'—'), esc(m.email||'—'), rightCell(rupee(d.savings.open)), rightCell(rupee(d.savings.close)), rightCell(rupee(d.position.loanPrincipal)), rightCell(overdue>0.5?rupee(overdue):'—'),
-        `<button class="btn small secondary" onclick="mstOpenDoc('member','${esc(m.id)}')">View Statement</button> <button class="btn small secondary" onclick="mstOpenDoc('member','${esc(m.id)}',true)">Print Statement</button>`,
-        wa ? `<a class="btn small secondary" href="${wa}" target="_blank" rel="noopener" onclick="mstNoteShared()">WhatsApp</a>` : `<span class="hint">No mobile on file</span>`,
-        mail ? `<a class="btn small secondary" href="${mail}" onclick="mstNoteShared()">Email</a>` : `<span class="hint">No email on file</span>`];
-    }))}</div>`;
-  html += `<p class="hint no-print">WhatsApp/Email carry a short summary only. The printed statement is built separately from the ledger and is always the complete record.</p>`;
-  html += mstHistoryHTML();
-  return html;
-}
-
-// Single place that builds export rows for every module, using internal field names.
-// Both the plain Reports export and the LokOS-mapped export read from here, so the two
-// can never drift apart or show conflicting figures.
-function buildExportData(kind){
-  if(kind==='members') return {headers:['MemberID','Name','FatherHusband','Mobile','Village','DOJ','Status'],
-    rows: DB.members.map(m=>[m.id,m.name,m.fatherHusband,m.mobile,m.village,m.doj,m.status])};
-  if(kind==='savings') return {headers:['MemberID','Name','ClosingSavingsBalance'],
-    rows: activeMembers().map(m=>[m.id,m.name,memberSavingsBalance(m.id).toFixed(2)])};
-  if(kind==='loans') return {headers:['LoanID','MemberID','Member','Purpose','Principal','InterestRate','InterestMethod','Instalments','Frequency','OutstandingPrincipal','InterestDue','Status','NextDueDate'],
-    rows: DB.loans.map(l=>{ const due = memberDueInfos(l.memberId, todayStr()).find(d=>d.loan.id===l.id);
-      return [l.id,l.memberId,memberName(l.memberId),l.purpose||'',l.principal,l.interestRate,l.interestMethod||'flat',l.instalments,l.frequency||'Monthly',
-        loanOutstanding(l.id).principal.toFixed(2), due?due.totalInterestDue.toFixed(2):'0.00', l.status,l.nextDueDate]; })};
-  if(kind==='cif') return {headers:['CIFID','Date','Source','Amount','Rate','InterestMethod','Instalments','Frequency','OutstandingLiability','InterestPaid','Status'],
-    rows: DB.cif.map(c=>[c.id,c.date,c.source,c.amount,c.rate,c.interestMethod||'reducing',c.period,c.frequency||'Monthly',cifTrancheOutstanding(c.id).toFixed(2),cifInterestPaidTotal(c.id).toFixed(2),c.status||'Active'])};
-  if(kind==='revolvingfund') return {headers:['Date','Source','Amount','Rate','PeriodMonths','OutstandingLiability'],
-    rows: DB.revolvingFund.map(c=>[c.date,c.source,c.amount,c.rate,c.period,revolvingFundOutstanding().toFixed(2)])};
-  if(kind==='bankloans') return {headers:['FacilityID','LoanAccountNo','Type','SanctionDate','SanctionedAmount','Utilised','NotUtilised','OutstandingPayable','Rate','Status'],
-    rows: DB.bankLoans.map(b=>{ const utilised=bankLoanUtilised(b.id); return [b.id,b.loanAccountNo||'',b.type,b.sanctionDate,b.sanctionedAmount,utilised.toFixed(2),
-      Math.max(0,b.sanctionedAmount-utilised).toFixed(2), bankLoanOutstanding(b.id).toFixed(2), b.rate, b.status]; })};
-  if(kind==='attendance') return {headers:['MeetingDate','MemberID','Member','Present'],
-    rows: DB.meetings.flatMap(mt=>activeMembers().map(m=>[mt.date,m.id,memberName(m.id), (mt.presentIds||[]).includes(m.id)?'Yes':'No']))};
-  if(kind==='trialbalance'){ const tb = generateTrialBalance(); return {headers:['AccountHead','Debit','Credit'], rows: tb.rows.map(r=>[r.label, r.dr.toFixed(2), r.cr.toFixed(2)])}; }
-  if(kind==='grading'){ const hist = Object.values(DB.grading.history).sort((a,b)=>a.ym<b.ym?-1:1);
-    return {headers:['Month','PerformanceGrade','Score','DataQuality','FrameworkVersion'],
-      rows: hist.map(h=>[h.ym, h.gradePending?'Pending':h.grade, h.overall.toFixed(1), h.dqStatus, h.ruleVersion])}; }
-  if(kind==='dataquality'){ const issues = runDataQuality();
-    return {headers:['Severity','Issue'], rows: issues.map(i=>[i.sev==='red'?'Critical':'Warning', i.text])}; }
-  return {headers:['Date','VoucherNo','Type','Debit','Credit','Amount','MemberID','Narration'],
-    rows: DB.transactions.map(t=>[t.date,t.voucherNo,t.type,t.debit,t.credit,t.amount,t.memberId,t.narration])};
-}
-function exportCSV(kind){
-  const {headers, rows} = buildExportData(kind);
-  downloadFile(kind+'_export.csv', toCSV(headers, rows));
-  logAudit('EXPORT', kind+' CSV exported');
-}
-// LokOS-ready export: validates first, relabels headers through the configurable field
-// mapping, and never exports silently over unresolved critical data-quality issues.
-function generateLokOSExport(kind){
-  const issues = runDataQuality();
-  const red = issues.filter(i=>i.sev==='red');
-  if(red.length>0){
-    openModal(`<button class="close" onclick="closeModal()">×</button><h3>Export Blocked</h3>
-      <div class="msg err">Export blocked — data quality issues require correction. ${red.length} critical issue${red.length>1?'s':''} must be resolved before a LokOS-ready export can be generated.</div>
-      ${tbl(['Issue'], red.map(i=>[esc(i.text)]))}
-      <div class="row" style="margin-top:10px"><button class="btn secondary" onclick="closeModal();go('dataquality')">Open Data Quality Check</button><button class="btn secondary" onclick="closeModal()">Close</button></div>`);
-    logAudit('LOKOS_EXPORT_BLOCKED', kind+' export blocked — '+red.length+' critical data-quality issue(s)');
-    return;
-  }
-  const {headers, rows} = buildExportData(kind);
-  const map = DB.lokosMapping[kind];
-  const mappedHeaders = map ? headers.map(h=>{ const f = map.find(x=>x.internal===h); return f ? f.lokos : h; }) : headers;
-  downloadFile(kind+'_lokos_export.csv', toCSV(mappedHeaders, rows));
-  logAudit('LOKOS_EXPORT', kind+' LokOS-mapped CSV exported — data quality was clean');
-}
-
 /* ============================================================ MONTH-END CLOSING */
 // Runs every reconciliation check (data validation, Trial Balance, cash/bank, loans, CIF,
 // savings, data quality) before allowing a month to be locked, matching item 18. This is the
@@ -2823,6 +1694,13 @@ function aiAsk(qRaw){
     action: aiT('Open Video Tutorials.','वीडियो ट्यूटोरियल खोलें।','ਵੀਡੀਓ ਟਿਊਟੋਰੀਅਲ ਖੋਲ੍ਹੋ।'),
     confidence: aiT('Instructions from this app\'s Help content — no figures are calculated','इस ऐप की सहायता सामग्री से निर्देश — कोई आँकड़ा गणना नहीं किया गया','ਇਸ ਐਪ ਦੀ ਸਹਾਇਤਾ ਸਮੱਗਰੀ ਤੋਂ ਨਿਰਦੇਸ਼ — ਕੋਈ ਅੰਕੜਾ ਗਣਨਾ ਨਹੀਂ ਕੀਤਾ ਗਿਆ')
   });
+  if(has('early warning','health score','group health','readiness','evidence register','financial passport','literacy','academy','smartsakhi')) return Object.assign({}, base, {
+    answer: aiT('SmartSakhi menu: Health & Early Warnings (0-100 score by a visible formula, plus warnings), Bank Loan Readiness (configurable checklist, not an official bank score), Evidence Register (photos/PDFs linked to records), Member Financial Passport (only with member consent), Notifications, and the Financial Literacy Academy (8 lessons with quizzes).','स्मार्टसखी मेनू: सेहत व पूर्व चेतावनी (दिखने वाले सूत्र से 0-100 स्कोर और चेतावनियाँ), बैंक ऋण तैयारी (बदलने योग्य चेकलिस्ट, बैंक का आधिकारिक स्कोर नहीं), प्रमाण रजिस्टर (रिकॉर्ड से जुड़े फ़ोटो/PDF), सदस्य वित्तीय पासपोर्ट (सदस्य की सहमति से), सूचनाएँ और वित्तीय साक्षरता अकादमी (8 पाठ, प्रश्नोत्तरी)।','ਸਮਾਰਟਸਖੀ ਮੇਨੂ: ਸਿਹਤ ਅਤੇ ਪੂਰਵ ਚੇਤਾਵਨੀ (ਦਿਸਦੇ ਸੂਤਰ ਨਾਲ 0-100 ਸਕੋਰ ਅਤੇ ਚੇਤਾਵਨੀਆਂ), ਬੈਂਕ ਕਰਜ਼ਾ ਤਿਆਰੀ (ਬਦਲਣ ਯੋਗ ਚੈੱਕਲਿਸਟ, ਬੈਂਕ ਦਾ ਅਧਿਕਾਰਤ ਸਕੋਰ ਨਹੀਂ), ਪ੍ਰਮਾਣ ਰਜਿਸਟਰ (ਰਿਕਾਰਡ ਨਾਲ ਜੁੜੀਆਂ ਫ਼ੋਟੋ/PDF), ਮੈਂਬਰ ਵਿੱਤੀ ਪਾਸਪੋਰਟ (ਮੈਂਬਰ ਦੀ ਸਹਿਮਤੀ ਨਾਲ), ਸੂਚਨਾਵਾਂ ਅਤੇ ਵਿੱਤੀ ਸਾਖਰਤਾ ਅਕੈਡਮੀ (8 ਪਾਠ, ਪ੍ਰਸ਼ਨੋਤਰੀ)।'),
+    figures: aiT(['No figures are calculated here.'],['यहाँ कोई आँकड़ा नहीं निकाला गया।'],['ਇੱਥੇ ਕੋਈ ਅੰਕੜਾ ਨਹੀਂ ਕੱਢਿਆ ਗਿਆ।']),
+    evidence:[aiT('From this app\'s SmartSakhi screens','इस ऐप के स्मार्टसखी पृष्ठों से','ਇਸ ਐਪ ਦੇ ਸਮਾਰਟਸਖੀ ਪੰਨਿਆਂ ਤੋਂ')],
+    action: aiT('Open the SmartSakhi group in the left menu.','बाएँ मेनू में स्मार्टसखी समूह खोलें।','ਖੱਬੇ ਮੇਨੂ ਵਿੱਚ ਸਮਾਰਟਸਖੀ ਸਮੂਹ ਖੋਲ੍ਹੋ।'),
+    confidence: aiT('Instructions from this app\'s Help content — no figures are calculated','इस ऐप की सहायता सामग्री से निर्देश — कोई आँकड़ा नहीं निकाला गया','ਇਸ ਐਪ ਦੀ ਸਹਾਇਤਾ ਸਮੱਗਰੀ ਤੋਂ ਨਿਰਦੇਸ਼ — ਕੋਈ ਅੰਕੜਾ ਨਹੀਂ ਕੱਢਿਆ ਗਿਆ')
+  });
   if(has('loan health','traffic light','who is late','passbook','whatsapp','voice entry','speak the meeting','bank package','bank ready','photo proof','practice mode','compare groups','year in review','smart tools','reminder')) return Object.assign({}, base, {
     answer: aiT('Smart Tools (left menu): Loan Health (green / amber / red), WhatsApp Passbook (a picture for each member), Speak the Meeting (say names and amounts, check, then post), Bank-Ready Package (one printable page), Photo Proof & Logo, Compare Groups, Year in Review. Practice Mode on the Dashboard lets you try everything without saving.','स्मार्ट टूल्स (बायाँ मेनू): ऋण की सेहत (हरा/पीला/लाल), व्हाट्सऐप पासबुक (हर सदस्य की तस्वीर), बोलकर बैठक भरें (नाम और राशि बोलें, जाँचें, फिर दर्ज करें), बैंक के लिए फ़ाइल, फ़ोटो प्रमाण व लोगो, समूहों की तुलना, साल की झलक। डैशबोर्ड पर अभ्यास मोड में बिना सेव किए सब आज़माएँ।','ਸਮਾਰਟ ਟੂਲਸ (ਖੱਬਾ ਮੇਨੂ): ਕਰਜ਼ੇ ਦੀ ਸਿਹਤ (ਹਰਾ/ਪੀਲਾ/ਲਾਲ), ਵਟਸਐਪ ਪਾਸਬੁੱਕ (ਹਰ ਮੈਂਬਰ ਦੀ ਤਸਵੀਰ), ਬੋਲ ਕੇ ਮੀਟਿੰਗ ਭਰੋ (ਨਾਮ ਅਤੇ ਰਕਮ ਬੋਲੋ, ਜਾਂਚੋ, ਫਿਰ ਦਰਜ ਕਰੋ), ਬੈਂਕ ਲਈ ਫ਼ਾਈਲ, ਫ਼ੋਟੋ ਪ੍ਰਮਾਣ ਅਤੇ ਲੋਗੋ, ਸਮੂਹਾਂ ਦੀ ਤੁਲਨਾ, ਸਾਲ ਦੀ ਝਲਕ। ਡੈਸ਼ਬੋਰਡ ਤੇ ਅਭਿਆਸ ਮੋਡ ਵਿੱਚ ਬਿਨਾਂ ਸੇਵ ਕੀਤੇ ਸਭ ਅਜ਼ਮਾਓ।'),
     figures: aiT(['No figures are calculated here.'],['यहाँ कोई आँकड़ा नहीं निकाला गया।'],['ਇੱਥੇ ਕੋਈ ਅੰਕੜਾ ਨਹੀਂ ਕੱਢਿਆ ਗਿਆ।']),
@@ -3429,3 +2307,683 @@ function aiTrainingQuick(q){
   window.__aiTrainingChat.push({q,a});
   render();
 }
+
+/* ============================================================ HELP ASSISTANT (offline, rule-based — not a live/connected AI) */
+const HELP_KB = [
+  {kw:['loan health','traffic light','who is late','red green','late loan','passbook','whatsapp','voice entry','speak meeting','bank package','bank ready','photo proof','photo of passbook','logo','reminder','practice mode','practice','compare groups','year in review','smart tools'], a:'Smart Tools (left menu): Loan Health shows every running loan as green / amber / red from your own books (this app\'s simple guide, not an official rule). WhatsApp Passbook makes each member a picture of her savings, loan and last entries to send on WhatsApp. Speak the Meeting lets you say names and amounts, check them, then post. Bank-Ready Package is one printable page for the branch. Photo Proof & Logo keeps passbook / register photos and a logo for printed statements. Compare Groups loads many backups side by side for VO / CLF staff. Year in Review summarises the financial year. Practice mode (Dashboard) lets a new treasurer try everything on sample data without saving. Reminders show on the Dashboard whenever the app is opened.'},
+  {kw:['early warning','health score','group health','readiness','bank loan readiness','evidence register','digital evidence','financial passport','passport','notification','literacy','academy','quiz','smartsakhi'], a:'SmartSakhi menu: Health & Early Warnings shows an app-calculated 0-100 group health score (formula shown) and warnings for late meetings, falling savings, overdue loans, weak recovery, negative cash, bookkeeping gaps and loan concentration. Bank Loan Readiness is a checklist score you can configure; it is not an official bank score and promises nothing. Evidence Register stores photos or PDFs (up to 1.2 MB) linked to a transaction, loan, member or meeting with reference, user and date. Member Financial Passport is printed only after the member agrees. Notifications show reminders when the app is opened. Financial Literacy Academy has 8 short lessons with quizzes in English, Hindi and Punjabi.'},
+  {kw:['daily entries','daily entry','excel entries','upload entries','post date wise','date wise','datewise','savings sheet','upload savings','upload repayment','upload expenses','transaction upload','sheet for entries'], a:'Daily Entries Upload (left menu → System) lets you enter a whole period\'s savings, withdrawals, loans given, repayments (principal and interest), fines, expenses, bank deposits, bank interest, donations, CIF received / CIF repayments and Revolving Fund received from ONE Excel sheet. Download the sheet, fill one row per entry (date like 05-10-2026, entry type, member name exactly as in the Members list, amount, Cash/Bank), save it as CSV and choose it. The app first CHECKS every row and lists each problem with its row number — nothing is saved until all rows are correct and you press Post. Then it posts date by date through the normal accounting engine (cash-in before cash-out each day, a withdrawal can never exceed the member\'s balance, a repayment can never exceed the loan balance, cash can never go negative) and can create a meeting record for each date. Cash Book, Bank Book, Ledger, Trial Balance, passbooks, Registers, Grading and Monthly Statements build themselves. The same file cannot be posted twice by mistake. Members must already be in the app; opening balances and old loans go through Bulk Data Import. Bank loans to the SHG (TL/CC) are entered on their own screen.'},
+  {kw:['entry not saved','not saved','entry rejected','fix button','difference guard','integrity','reason and fix','pop-up','popup'], a:'After every entry the app checks that the books still agree: the Trial Balance, the total of all member savings / member loans / CIF against the sum of the individual accounts, and that every entry is linked to its member, loan or CIF. If a NEW entry would create a difference it is NOT saved — nothing changes in your books — and a pop-up shows the reason in plain words. If a difference is already in your data (for example after a restore or import) a pop-up shows the reason with a Fix button, such as \'Fix: reverse entry V-00787\'. The Fix is an audit-trailed reversal, never a deletion, and the books are re-checked straight after. A bank statement balance that does not match the books shows a Fix button that opens Bank Reconciliation. Authorised excess repayments (with a reason) are still allowed and shown only as a warning.'},
+  {kw:['video','tutorial','how to use','how to fill','hint','suggestion','punjabi','hindi language','language','what to fill','वीडियो','ਵੀਡੀਓ'], a:'Video Tutorials (left menu, or the card at the top of the Dashboard) has 9+ lessons in English, Hindi and Punjabi. Press \'Play video guide\' for an animated, narrated walkthrough with its own language buttons — it works offline. Your own recorded videos (YouTube, Google Drive or .mp4 links) can be added per lesson and language. Under every form field a grey tip shows what to fill with an example, and an orange warning appears at once if the value looks wrong (mobile not 10 digits, IFSC wrong, very large amount, interest rate above 36%, future date). Use the EN / हिं / ਪੰ buttons at the top to change the whole app\'s language. Hindi and Punjabi narration needs a Hindi/Punjabi voice installed on the phone; otherwise the written steps are shown.'},
+  {kw:['upload','import','existing data','existing shg','already running','migrate','migration','excel','csv','template','bulk','opening savings','existing loan','old data','old records'], a:migrationHelpTextEN()},
+  {kw:['savings','saving','collect savings','record savings'], a:'Go to Meetings → Conduct New Meeting and enter each member\'s savings amount, or use Savings → "Record a Standalone Savings / Withdrawal Entry" for a one-off entry. The app posts Debit Cash/Bank, Credit Member Savings automatically.'},
+  {kw:['loan','disburse','disbursement','new loan','issue loan'], a:'Record a new loan from Loans → "+ New Loan", or directly inside a Meeting under "New Loan Disbursed at this Meeting". You set the principal, interest rate and number of instalments — nothing is hard-coded.'},
+  {kw:['repay','repayment','instalment','installment','emi'], a:'Repayments are entered per member during a Meeting (Repay Principal / Repay Interest columns), or you can post a Journal Voucher under Transactions if it happens outside a meeting. The app automatically reduces the loan\'s outstanding principal and credits Interest Income for the interest portion.'},
+  {kw:['cif','community investment fund'], a:'Go to CIF → "+ Record CIF Received". Enter the source, amount, rate and repayment period. This posts Debit Bank/Cash, Credit CIF (a liability, since it is repayable).'},
+  {kw:['trial balance','tb','not matching','not balanced','mismatch'], a:'A Trial Balance mismatch should not normally happen, since every voucher enforces equal debit and credit. If you see one, check Data Quality Check for the exact issue, and check whether a backup was restored partway or a browser tab was closed mid-entry.'},
+  {kw:['balance sheet','bs'], a:'The Balance Sheet is generated automatically under Financial Statements from your Cash, Bank, Loan and Savings ledgers — you never fill it in manually. If assets and liabilities don\'t match, open Data Quality Check.'},
+  {kw:['backup','restore','lost data','device change','new phone'], a:'Go to Backup & Restore → "Download Backup (.json)" regularly, and keep the file somewhere safe (email to yourself, cloud drive, Working Copy). To move to a new device, open this same HTML file there and use "Restore from File" with that backup.'},
+  {kw:['demo','test data','remove demo','clear demo'], a:'"Load Sample Demo Data" generates ~18 months of randomised, clearly-tagged demo data. Use "Clear Demo Data" (Dashboard, Backup & Restore, or Health Check) at any time — clearing it never affects real entries. This is separate from "Complete Sample Data" (ask about "complete sample data" for that one).'},
+  {kw:['complete sample data'], a:'Complete Sample Data (Backup & Restore) is a deterministic, fully-filled 15-member dataset spanning 1-Apr-2025 to today, useful for training/demonstration since every menu has real entries. Download it as a JSON file; to bring it into another copy of the app, use "Import / Upload Additional Data (Merge)" and pick that file — do NOT use "Restore from Backup" with this file, since that function expects a full backup, not a sample-data file.'},
+  {kw:['grading','grade','shg grade'], a:'SHG Grading (left menu) auto-calculates a monthly grade from your existing records — meetings, attendance, savings, loan recovery and bookkeeping quality — using a configurable/local framework (reconfigure its weights in Settings to match your SRLM\'s exact formula). The same screen also reproduces the Official NABARD Grading (Format 1 Fresh Linkage / Format 2 Repeat Linkage) exactly, with its own Period From/To picker and a "Basis"/"How this was calculated" note on every figure.'},
+  {kw:['panchsutra','five pillar','five pillars'], a:'The Panchsutra chart (Dashboard) scores the five DAY-NRLM pillars — Regular Meetings, Regular Savings, Regular Inter-loaning, Timely Repayment, Updated Books of Accounts — always as a rolling AVERAGE of the last 6 months, so it never shows a false 0% right after a new month begins. For one specific month instead, go to SHG Grading and use the "Panchsutra — Specific Month" dropdown.'},
+  {kw:['register','registers','print register','share register'], a:'Registers (Printable) in the left menu auto-prepares all 15 standard DAY-NRLM SHG Books/Registers (Members, Minutes, Savings, Internal Loan, Loan Repayment, Cash Book, Bank Book, General Ledger, Member-wise Ledger, Stock/Asset, Receipts & Payments, Income & Expenditure, Trial Balance, Balance Sheet, Loan/CIF) plus Meeting, Attendance, Interest and Pass Book registers. Each one has View (print preview), Share (sends ready WhatsApp/Email text) and Print buttons.'},
+  {kw:['negative cash','cash negative','cash below zero'], a:'The app will not let any entry post if it would take Cash in Hand below zero (except a reversal) — it blocks the entry with an error instead, so you always know immediately when a posting is actually impossible with the cash on hand, rather than discovering a negative cash balance later.'},
+  {kw:['flat interest','reducing balance','interest method'], a:'New Loan and new CIF forms now offer only Reducing-Balance interest (the standard method), so "Flat" is no longer a choice for new loans/CIF. Any older loan already carrying "Flat" from a restored backup still calculates and schedules correctly.'},
+  {kw:['duplicate entry','duplicate warning','entered twice','posted twice'], a:'Both the Meeting screen and the Journal Voucher screen warn you (with "Post Anyway" / "Cancel") if an entry looks like it may already be posted — same member, same amount, same or very close date — so an accidental double-entry is caught before saving. A genuine repeat transaction is never blocked, only flagged for a second look.'},
+  {kw:['due date','overdue reminder','cc due','bank loan due','term loan due'], a:'Once a Bank Loan (Term Loan) or Cash Credit facility\'s next instalment/interest falls due, a red reminder banner appears on EVERY screen (not just the Dashboard) naming the facility, account number and days overdue. It stays until a Drawal/Repayment is actually posted against that facility under Bank Loan to SHG.'},
+  {kw:['monthly statement','monthly member statement','bulk statement','whatsapp statement','send statement','print statement','print all members','consolidated statement','consolidated monthly'], a:'Monthly Member Statements (Records → Statements) is a printable monthly SHG record. Pick a Financial Year and Month (default: the previous completed month) and the app builds, strictly as at that month-end, each member\'s Savings statement, a separate section for every loan (principal and interest kept apart, with instalments due, arrears and next due date), the month\'s transactions, and the member\'s position at month-end. A Consolidated Monthly Statement for the whole SHG adds savings and loan summaries, CIF / Revolving Fund / Bank Term Loan / Cash Credit shown separately, Receipts & Payments, accounting control checks and a signature block for President, Secretary and Treasurer. Print All Members prints the cover, the consolidated statement, every member on a new A4 page, and a control summary — after first running validation (you may view errors or print anyway). WhatsApp/Email carry only a short summary. Statement History records Generated, Printed, Shared and Sent separately; only Mark as Sent marks sent. Nothing is entered twice and no figure is calculated separately from the books, so a closed month can be reproduced later even after new transactions are entered.'},
+  {kw:['average corpus','group corpus','opening corpus','closing corpus'], a:'Average Group Corpus, wherever it is used (NABARD Grading\'s Velocity of Lending, Panchsutra\'s Inter-loaning score), is calculated as (Opening Corpus + Closing Corpus) ÷ 2 for the exact period being assessed — both figures are reconstructed from the ledger exactly as they stood on those dates, not approximated from today\'s corpus.'},
+  {kw:['difference','mismatch','discrepancy','not tally'], a:'Ask AI (not this Help Assistant) can find every difference/mismatch in your data in one go — try asking it "are there any differences or mismatches in my data?" there. It checks the Trial Balance, every meeting\'s counted-vs-entered cash, and all critical Data Quality issues together.'},
+  {kw:['lokos','upload','export data','csv'], a:'LokOS Readiness & Export shows a GREEN/AMBER/RED readiness status and lets you download validated CSV files (Members, Savings, Loans, Transactions). This app does not connect to any official API — it prepares the data for whichever mechanism your SRLM/DAY-NRLM officially authorises.'},
+  {kw:['closed period','close month','reopen','cannot post','locked'], a:'If a date falls in a closed period, go to Settings → Monthly/Annual Closing and reopen that month before posting. Close periods again once corrections are done, to prevent accidental changes to finalised records.'},
+  {kw:['reverse','delete transaction','wrong entry','mistake','correct entry'], a:'Never delete a posted transaction. Open Transactions / Vouchers and click "Reverse" next to the entry — this posts an equal and opposite correcting entry and keeps a full audit trail, rather than erasing history.'},
+  {kw:['member','add member','new member'], a:'Go to Members → "+ Add Member". Each member gets a unique ID automatically. You can edit details or change status (Active/Inactive/Exited) at any time from the same screen.'},
+  {kw:['expense','expenses'], a:'Record expenses either inside a Meeting (Meeting Expenses section) or as a Journal Voucher under Transactions, selecting the correct Expense category and Cash/Bank as credit.'},
+  {kw:['cash book','bank book'], a:'Cash Book and Bank Book (left menu) show every receipt and payment for that account with a running balance — they update automatically from every module, you never fill them in directly.'},
+  {kw:['data quality','error','warning'], a:'Data Quality Check flags issues like negative balances, duplicate members, missing fields or a Trial Balance mismatch, each marked 🟢 Ready / 🟠 Attention Required / 🔴 Error, with enough detail to find and fix the record.'},
+  {kw:['health','health check','storage','device'], a:'Health Check (left menu) gives a one-screen status of data quality, backup age, demo data status and device storage — check it periodically, especially before a long field trip.'},
+  {kw:['reconciliation','bank statement'], a:'Bank Reconciliation (left menu) compares your book bank balance with the actual bank statement, adjusting for unpresented cheques, deposits in transit, bank charges and interest credited.'}
+];
+function helpAiAsk(q){
+  q = (q||'').toLowerCase();
+  if(!q.trim()) return null;
+  let best=null, bestScore=0;
+  HELP_KB.forEach(entry=>{
+    let score=0;
+    entry.kw.forEach(k=>{ if(q.includes(k)) score += k.split(' ').length; });
+    if(score>bestScore){ bestScore=score; best=entry; }
+  });
+  return bestScore>0 ? best.a : null;
+}
+function viewHelpAI(){
+  let html = `<div class="section-title"><h2>Help Assistant</h2></div>`;
+  html += `<div class="msg info">This is an offline, built-in assistant that matches your question against this app's own Help content — it is not a live AI model and does not connect to the internet. For anything it can't answer, see Help &amp; Training or ask your Vitta Sakhi / bank branch.</div>`;
+  html += `<div class="card"><form onsubmit="return helpAiSubmit(event)">
+    <div class="field"><label>Ask a question about using this app</label><input name="q" id="helpAiInput" placeholder="e.g. How do I record a loan repayment?" autocomplete="off"></div>
+    <button class="btn" type="submit">Ask</button>
+  </form></div>`;
+  if(HELP_CHAT.length){
+    html += `<div class="card"><h3>Conversation</h3>`;
+    HELP_CHAT.slice().reverse().forEach(c=>{
+      html += `<div style="margin-bottom:12px"><div style="font-weight:600;color:var(--navy-2);font-size:13px">You asked</div><div style="font-size:13.5px;margin-bottom:6px">${esc(c.q)}</div>
+        <div style="font-weight:600;color:var(--muted);font-size:12px">Help Assistant</div><div style="font-size:13.5px;color:var(--text)">${esc(c.a)}</div></div>`;
+    });
+    html += `</div>`;
+  }
+  html += `<div class="card"><h3>Try asking about…</h3><div class="row">${['Savings','Loan repayment','CIF','Trial Balance mismatch','Backup & restore','SHG Grading','Panchsutra','Registers','Complete sample data','Due date reminder','LokOS export','Closed period','Reversing an entry'].map(t=>`<button type="button" class="btn small secondary" onclick="helpAiQuick('${esc(t)}')">${esc(t)}</button>`).join('')}</div></div>`;
+  return html;
+}
+function helpAiSubmit(ev){
+  ev.preventDefault();
+  const inp = document.getElementById('helpAiInput');
+  const q = inp.value;
+  if(!q.trim()) return false;
+  const ans = helpAiAsk(q) || 'I don\'t have a ready answer for that yet. Try Help & Training in the left menu, or rephrase using a word like "savings", "loan", "repayment", "CIF", "backup", "grading" or "LokOS".';
+  HELP_CHAT.push({q, a:ans});
+  ROUTE='helpai'; render();
+  setTimeout(()=>{ const el=document.getElementById('helpAiInput'); if(el) el.focus(); },0);
+  return false;
+}
+function helpAiQuick(q){
+  const ans = helpAiAsk(q) || 'I don\'t have a ready answer for that yet. Try Help & Training in the left menu.';
+  HELP_CHAT.push({q, a:ans});
+  render();
+}
+
+/* ============================================================ DEMO DATA */
+// Every record created while DEMO_MODE is true carries demo:true, so it can be
+// added and removed cleanly without ever touching real SHG data.
+// Demo data runs from the SHG's financial year start (1-Apr-2025) all the way through the
+// current month, so a new user sees a realistic, full multi-year history (year-wise statements,
+// grading over a real 6-month window, bank reconciliation, TL/CC slab-wise interest, etc.) rather
+// than a token few weeks of sample data.
+function seedDemoDataCore(){
+  DEMO_MODE = true;
+  try{
+    if(!DB.profile.name){
+      DB.profile = Object.assign(DB.profile, {name:'DEMO — Jyoti Mahila SHG', shgId:'DEMO-001', state:'Haryana', district:'Gurugram', block:'Farrukhnagar',
+        gp:'Demo GP', village:'Demo Village', voClf:'Demo VO', formationDate:'2023-04-01', meetingDay:'Monday', meetingFrequency:'Monthly',
+        president:'Demo President', secretary:'Demo Secretary', treasurer:'Demo Treasurer'});
+      DB.settings.demoProfileApplied = true;
+    }
+    if(!DB.profile.banks.length){
+      DB.profile.banks.push({bank:'Demo Gramin Bank',branch:'Farrukhnagar',accno:'000DEMO0001234',ifsc:'DEMB0000001'});
+      DB.settings.demoBankApplied = true;
+    }
+    const names = ['Sunita Devi','Rekha Kumari','Meena Yadav','Kamla Devi','Pooja Sharma','Anita Rani','Savita Devi','Geeta Kumari','Radha Devi','Suman Lata','Kavita Rani','Neelam Devi'];
+    const newMembers = names.map(n=>({id:nextId('MEM'), name:n+' (DEMO)', fatherHusband:'S/o Demo', mobile:'9800000'+(100+Math.floor(Math.random()*900)), village:'Demo Village', doj:'2025-04-01', status:'Active', gender:'Female', relation:'W/o', occupation:'Agriculture', nominee:'', bankAccno:'', bankIfsc:'', demo:true}));
+    DB.members = DB.members.concat(newMembers);
+    const DEMO_START = '2025-04-01';
+    if(accountBalance('CASH')===0 && accountBalance('BANK')===0){
+      try{ postOpeningBalances(20000, 50000, DEMO_START); DB.settings.demoOpeningApplied = true; }catch(e){}
+    }
+    // A demo Cash Credit facility, so the TL/CC slab-wise interest tool and the NABARD Repeat
+    // Linkage grading's CC-Ops auto-assessment both have real data to work with out of the box.
+    let demoCC = null;
+    try{
+      demoCC = {id:nextId('BKLN'), type:'CC', loanAccountNo:'DEMOCC-0001', sanctionDate:DEMO_START, sanctionedAmount:100000, rate:10,
+        tenureMonths:0, bankAccount:'', narration:'DEMO CC facility', status:'Active', interestSlabs:[{fromDate:DEMO_START, rate:10}], demo:true};
+      DB.bankLoans.push(demoCC);
+    }catch(e){}
+
+    // Walk month-by-month from the FY start (1-Apr-2025) through the current month.
+    const today = new Date();
+    const endYM = today.getFullYear()+'-'+String(today.getMonth()+1).padStart(2,'0');
+    const ymAdd = (ym,n)=>{ const [y,m]=ym.split('-').map(Number); const d=new Date(y,m-1+n,1); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0'); };
+    const monthsBetweenYM = (a,b)=>{ const [ay,am]=a.split('-').map(Number); const [by,bm]=b.split('-').map(Number); return (by-ay)*12+(bm-am); };
+    const totalMonths = monthsBetweenYM('2025-04', endYM);
+    let lastCCInterestPosted = DEMO_START;
+
+    for(let i=0; i<=totalMonths; i++){
+      const ym = ymAdd('2025-04', i);
+      let dateStr = ym+'-04';
+      if(dateStr > todayStr()){
+        // The 4th of this month hasn't arrived yet. Since the loop only ever runs through the
+        // CURRENT month (totalMonths is derived from today's own year-month), every earlier
+        // iteration's 4th has already passed — this can only be happening on the FINAL iteration,
+        // for whichever few days of the current month have elapsed so far. Posting nothing at all
+        // for the current month used to leave it with zero meetings/savings/repayment — which is
+        // exactly what made the Dashboard's Panchsutra chart and the Grading screens show a flat
+        // 0% for Regular Meetings/Savings/Inter-loaning/Repayment on the 1st-3rd of every month,
+        // even though the demo SHG has 18 months of real history right behind it. Posting this
+        // month's meeting on TODAY's date instead (only for the current, final month) keeps the
+        // demo always showing real activity in the month the person is actually looking at.
+        if(i===totalMonths) dateStr = todayStr();
+        else break; // a genuinely future month — should not happen given the loop bounds, kept as a safety net
+      }
+      if(isPeriodClosed(dateStr)) continue;
+      // These accumulate the ACTUAL amounts posted below for this month, so the meeting record
+      // pushed at the end (used by the Meetings list/Details screens) reflects real figures
+      // instead of hard-coded zeros that would silently disagree with the real ledger.
+      let present=0, fineTotal=0, savingsTotal=0, principalTotal=0, interestTotal=0, newLoansTotal=0;
+      newMembers.forEach((m,idx)=>{
+        const isPresent = Math.random()>0.1;
+        if(isPresent){ present++;
+          const savAmt = 100+Math.round(Math.random()*50);
+          try{ postTxn({date:dateStr,type:'Savings',debit:'CASH',credit:'MEMBER_SAVINGS',amount:savAmt,memberId:m.id,narration:'DEMO meeting savings — '+m.name}); savingsTotal += savAmt; }catch(e){}
+          if(Math.random()<0.08){
+            const fine = 20+Math.round(Math.random()*30);
+            try{ postTxn({date:dateStr,type:'Fine',debit:'CASH',credit:'FINE_INCOME',amount:fine,memberId:m.id,narration:'DEMO late-attendance fine — '+m.name}); fineTotal += fine; }catch(e){}
+          }
+        }
+        if(i===0 && idx<4){
+          const amt = 5000+idx*1000;
+          const loan = {id:nextId('LOAN'), memberId:m.id, purpose:'Petty business (DEMO)', sanctionDate:dateStr, disbursementDate:dateStr, principal:amt, interestRate:12, instalments:10, interestMethod:'reducing', status:'Active', nextDueDate: addMonths(dateStr,1), demo:true};
+          // Only add the loan record if its disbursement actually posts — pushing it first and
+          // relying on this try/catch to swallow a failed postTxn() (e.g. the demo cash balance
+          // genuinely ran out that month) used to leave an orphaned loan behind: a principal the
+          // Loan Register showed but the ledger never received, which is exactly what later
+          // surfaced as a "ledger balance and repayment schedule disagree" Data Quality error.
+          try{ postTxn({date:dateStr,type:'Disbursement',debit:'MEMBER_LOANS',credit:'CASH',amount:amt,memberId:m.id,loanId:loan.id,narration:'DEMO loan disbursed — '+m.name}); DB.loans.push(loan); newLoansTotal += amt; }catch(e){}
+        }
+        // A second wave of loans a year in, so the demo history shows more than one lending cycle.
+        if(i===12 && idx>=4 && idx<8){
+          const amt = 8000+(idx-4)*1500;
+          const loan = {id:nextId('LOAN'), memberId:m.id, purpose:'Petty business, cycle 2 (DEMO)', sanctionDate:dateStr, disbursementDate:dateStr, principal:amt, interestRate:12, instalments:10, interestMethod:'reducing', status:'Active', nextDueDate: addMonths(dateStr,1), demo:true};
+          try{ postTxn({date:dateStr,type:'Disbursement',debit:'MEMBER_LOANS',credit:'CASH',amount:amt,memberId:m.id,loanId:loan.id,narration:'DEMO loan disbursed — '+m.name}); DB.loans.push(loan); newLoansTotal += amt; }catch(e){}
+        }
+        if(i>0){
+          const loan = DB.loans.filter(l=>l.memberId===m.id && l.status!=='Closed' && l.demo && l.disbursementDate<dateStr).sort((a,b)=>a.disbursementDate<b.disbursementDate?1:-1)[0];
+          // Cap the repayment at what is ACTUALLY still outstanding, and skip entirely once
+          // nothing is left to repay. `loanOutstanding(loan.id).principal || inst` (the previous
+          // form of this line) looks like a safe fallback but is a real bug: once a loan is fully
+          // repaid, outstanding is exactly 0, and `0 || inst` evaluates to `inst` in JavaScript
+          // (0 is falsy) — silently posting a further instalment against an already-settled loan,
+          // every month, for the rest of the demo period. That is exactly how demo loans ended up
+          // showing as repaid for more than their principal, flagged as a red Data Quality error.
+          const outstandingBefore = loan ? loanOutstanding(loan.id).principal : 0;
+          if(loan && Math.random()>0.2 && outstandingBefore>0.5){
+            const inst = Math.round(loan.principal/loan.instalments);
+            const rp = Math.min(inst, outstandingBefore);
+            const ri = Math.round(outstandingBefore*loan.interestRate/1200);
+            try{
+              postTxn({date:dateStr,type:'Loan Repayment',debit:'CASH',credit:'MEMBER_LOANS',amount:rp,memberId:m.id,loanId:loan.id,narration:'DEMO principal repayment — '+m.name});
+              principalTotal += rp;
+              postTxn({date:dateStr,type:'Interest Received',debit:'CASH',credit:'INTEREST_INCOME',amount:ri,memberId:m.id,loanId:loan.id,narration:'DEMO interest — '+m.name});
+              interestTotal += ri;
+            }catch(e){}
+          }
+        }
+      });
+      // Revolving Fund receipt — every other facility (CIF, Cash Credit) already had a demo entry
+      // here, but Revolving Fund never did, leaving that menu entirely empty under Demo Data (the
+      // separate "Complete Sample Data" generator always had one). Posted in the very first month,
+      // same as a real SHG's RF typically arrives early in its life.
+      if(i===0){ try{ postTxn({date:dateStr,type:'Revolving Fund Receipt',debit:'BANK',credit:'REVOLVING_FUND',amount:20000,narration:'DEMO Revolving Fund received from VO/CLF'}); DB.revolvingFund.push({date:dateStr,source:'Demo VO/CLF',amount:20000,rate:0,period:60,bank:'BANK',demo:true}); }catch(e){} }
+      if(i===1){ try{ const demoCifId = nextId('CIF'); postTxn({date:dateStr,type:'CIF Receipt',debit:'BANK',credit:'CIF',amount:150000,cifId:demoCifId,narration:'DEMO CIF received from VO/CLF ('+demoCifId+')'}); DB.cif.push({id:demoCifId,date:dateStr,source:'Demo VO/CLF',amount:150000,rate:9,period:36,interestMethod:'reducing',frequency:'Monthly',bank:'BANK',status:'Active',demo:true});}catch(e){} }
+      if(i===2 && demoCC){ try{ postTxn({date:dateStr,type:'Bank Loan Drawal',debit:'BANK',credit:'BANK_CC',amount:40000,bankLoanId:demoCC.id,narration:'DEMO CC drawal'}); }catch(e){} }
+      if(i>0 && i%3===0){ try{ postTxn({date:dateStr,type:'Bank Interest Credited',debit:'BANK',credit:'BANK_INTEREST',amount:300+Math.round(Math.random()*500),narration:'DEMO quarterly bank interest credited'}); }catch(e){} }
+      if(i===5){ try{ postTxn({date:dateStr,type:'Donation',debit:'CASH',credit:'DONATION_INCOME',amount:5000,narration:'DEMO donation received'}); }catch(e){} }
+      // Post the CC facility's slab-wise interest every quarter, tallying with the facility's own ledger.
+      if(demoCC && i>0 && i%3===0){
+        try{
+          const calc = computeBankLoanInterestSlabwise(demoCC.id, lastCCInterestPosted, dateStr);
+          if(calc.total>0){ postTxn({date:dateStr,type:'Bank Loan Interest',debit:'INTEREST_EXPENSE',credit:'BANK',bankLoanId:demoCC.id,amount:calc.total,narration:'DEMO CC interest — slab-wise'}); }
+          lastCCInterestPosted = addMonths(dateStr,1).slice(0,8)+'01';
+        }catch(e){}
+      }
+      try{ postTxn({date:dateStr,type:'Expense',debit:'EXP_Stationery',credit:'CASH',amount:150,narration:'DEMO stationery expense'}); }catch(e){}
+      // Minutes of Meeting — every demo meeting gets a real Attendance line plus one rotating
+      // standard agenda item (same bilingual-friendly pool "Complete Sample Data" uses), so the
+      // Meetings screen, meeting Details and the "Minutes of Meeting" register all show genuine
+      // past minutes for every historical month under Demo Data too, not just for today's meeting.
+      const demoAttendanceNote = 'Present ('+present+'): — individual names not tracked in Demo Data, see Attendance % above. Absent ('+(newMembers.length-present)+'): —.';
+      const demoAgendaItem = SAMPLE_AGENDA_TOPICS[i % SAMPLE_AGENDA_TOPICS.length];
+      DB.meetings.push({id:nextId('MTG'), date:dateStr, totalMembers:newMembers.length, present,
+        totals:{savings:savingsTotal, principal:principalTotal, interest:interestTotal, newLoans:newLoansTotal, expenses:150, fines:fineTotal},
+        minutes:[{topic:'Attendance', discussion:demoAttendanceNote}, demoAgendaItem], demo:true});
+    }
+    DB.settings.demoDataLoaded = true;
+    logAudit('LOAD_DEMO','Demo SHG data generated ('+DEMO_START+' to '+todayStr()+')');
+  } finally {
+    DEMO_MODE = false;
+  }
+}
+function loadDemoData(){
+  if(DB.settings.demoDataLoaded){ alert('Demo data is already loaded. Use "Clear Demo Data" first if you want to regenerate it.'); return; }
+  if(!confirm('This will add a demo SHG with sample members, meetings, savings, loans and CIF, clearly tagged as DEMO. Continue?')) return;
+  seedDemoDataCore();
+  flash('ok','Demo data loaded — every demo record is tagged internally and can be removed cleanly any time with "Clear Demo Data" in Backup & Restore.');
+  render();
+}
+function clearDemoData(){
+  if(!DB.settings.demoDataLoaded && !DB.members.some(m=>m.demo)){ alert('No demo data is currently loaded.'); return; }
+  if(!confirm('Remove all demo records? Your real SHG data (if any) will not be touched.')) return;
+  DB.members = DB.members.filter(m=>!m.demo);
+  DB.loans = DB.loans.filter(l=>!l.demo);
+  DB.meetings = DB.meetings.filter(mt=>!mt.demo);
+  DB.cif = DB.cif.filter(c=>!c.demo);
+  // Revolving Fund and the demo Cash Credit facility are both tagged demo:true when generated
+  // (see seedDemoDataCore()), but were never actually removed here — "Clear Demo Data" claimed to
+  // remove ALL demo records while silently leaving these two behind as permanent ghost entries.
+  DB.revolvingFund = DB.revolvingFund.filter(r=>!r.demo);
+  DB.bankLoans = DB.bankLoans.filter(b=>!b.demo);
+  DB.transactions = DB.transactions.filter(t=>!t.demo);
+  if(DB.settings.demoProfileApplied){
+    Object.assign(DB.profile, {name:'', shgId:'', state:'', district:'', block:'', gp:'', village:'', voClf:'',
+      formationDate:'', president:'', secretary:'', treasurer:''});
+    DB.settings.demoProfileApplied = false;
+  }
+  if(DB.settings.demoBankApplied){
+    DB.profile.banks = DB.profile.banks.filter(b=>b.accno!=='000DEMO0001234');
+    DB.settings.demoBankApplied = false;
+  }
+  if(DB.settings.demoOpeningApplied){
+    DB.settings.openingCash = 0; DB.settings.openingBank = 0; DB.settings.openingDate = '';
+    DB.settings.demoOpeningApplied = false;
+  }
+  DB.settings.demoDataLoaded = false;
+  logAudit('CLEAR_DEMO','All demo records removed');
+  flash('ok','Demo data cleared.');
+  ROUTE='dashboard'; render();
+}
+
+/* ============================================================ COMPLETE SAMPLE DATA (LEARNING) ============================================================ */
+// A SEPARATE, fully deterministic dataset from the randomised "Load Sample Demo Data" above —
+// every field on every record is filled in (not just the minimum needed to make a screen work),
+// so a user can see every part of the app populated with realistic, complete records: 15 members
+// with every Member field filled, an SHG Profile with every field filled, monthly meetings from
+// 1-Apr-2025 to date each with a filled agenda (not just attendance), ₹100/member/month savings,
+// member loans with real repayments, a Revolving Fund receipt (₹20,000), a CIF tranche
+// (₹1,50,000, with a repayment), and BOTH a Term Loan and a Cash Credit facility borrowed by the
+// SHG itself from the bank, each drawn down and partly repaid. Tagged `sample:true` throughout
+// (see postTxn's SAMPLE_MODE tag) — entirely independent of the `demo:true` Load/Clear Demo Data
+// feature above, so either, both or neither can be loaded at the same time without interfering.
+//
+// Deliberately built by constructing the same record shapes the real screens themselves save
+// (Member, Meeting, Loan, CIF, Revolving Fund, Bank Loan) and posting through postTxn()/logAudit()
+// directly — exactly the pattern already used by seedDemoDataCore() above — rather than by faking
+// FormData through the on-screen forms, which would mean temporarily replacing the real, global
+// window.FormData constructor in a function that ships in the production app.
+const SAMPLE_AGENDA_TOPICS = [
+  {topic:'Collection of Monthly Savings', discussion:'Monthly savings of ₹100 per member collected and entered in individual passbooks; running balances read out for verification by members present.'},
+  {topic:'Review of Loan Repayments', discussion:'Instalment-wise recovery position reviewed member-wise; members with an instalment due next month reminded to keep it ready.'},
+  {topic:'Loan Applications & Sanction', discussion:'Loan applications received from members discussed for purpose, amount and repayment capacity; eligible applications sanctioned by group consensus.'},
+  {topic:'CIF / Bank Linkage Update', discussion:'Status of the Community Investment Fund and the SHG\'s bank credit linkage (Term Loan/Cash Credit) shared with members; utilisation and repayment discipline discussed.'},
+  {topic:'Revolving Fund Utilisation Review', discussion:'Use of the Revolving Fund support received from the Village Organisation reviewed, to ensure it continues to strengthen the group\'s internal-lending corpus.'},
+  {topic:'Attendance & Group Discipline', discussion:'Importance of regular attendance and timely savings/repayment discussed; members appreciated for consistent participation this month.'},
+  {topic:'Health & Social Awareness', discussion:'Brief awareness discussion on hygiene, nutrition and government welfare schemes relevant to member households.'},
+  {topic:'Book-keeping & Records Review', discussion:'Cashbook, ledger and member passbooks reviewed and reconciled with the bookkeeper before closing the meeting.'},
+  {topic:'Preparation for Grading / Audit', discussion:'Members briefed on the upcoming SHG grading/audit process and the importance of keeping books accurate and up to date.'},
+  {topic:'Livelihood & Income Generation', discussion:'Members shared updates on their individual/group livelihood activities; ideas for skill training and market linkage discussed.'}
+];
+function seedCompleteSampleData(){
+  SAMPLE_MODE = true;
+  try{
+    if(!DB.profile.name){
+      Object.assign(DB.profile, {
+        name:'Saraswati Mahila SHG', shgId:'SHG-SAMPLE-001', state:'Haryana', district:'Gurugram', block:'Farrukhnagar',
+        gp:'Kasan Gram Panchayat', village:'Kasan', voClf:'Kasan Village Organisation',
+        formationDate:'2025-04-01', meetingDay:'Monday', meetingFrequency:'Monthly', financialYearStart:'04-01',
+        president:'Sunita Devi', secretary:'Rekha Kumari', treasurer:'Meena Yadav', contact:'9811100001'
+      });
+      DB.settings.sampleProfileApplied = true;
+    }
+    if(!DB.profile.banks.length){
+      DB.profile.banks.push({bank:'State Bank of India', branch:'Farrukhnagar', accno:'38921456700', ifsc:'SBIN0007865', upiId:'saraswatishg@sbi', upiLinked:true});
+      DB.settings.sampleBankApplied = true;
+    }
+    const bankAcctStr = DB.profile.banks.length ? (DB.profile.banks[0].bank+' - '+DB.profile.banks[0].accno) : '';
+    const meetingPlace = (DB.profile.village||'Kasan')+' Community Hall';
+
+    // --- 15 Members, every field filled ---
+    const memberSeed = [
+      {name:'Sunita Devi',   husband:'Ram Kumar',       occupation:'Dairy Farming',   nominee:'Ram Kumar (Husband)'},
+      {name:'Rekha Kumari',  husband:'Suresh Chand',    occupation:'Tailoring',       nominee:'Suresh Chand (Husband)'},
+      {name:'Meena Yadav',   husband:'Vijay Singh',     occupation:'Agriculture',     nominee:'Vijay Singh (Husband)'},
+      {name:'Kamla Devi',    husband:'Om Prakash',      occupation:'Petty Shop',      nominee:'Om Prakash (Husband)'},
+      {name:'Pooja Sharma',  husband:'Ashok Kumar',     occupation:'Handicrafts',     nominee:'Ashok Kumar (Husband)'},
+      {name:'Anita Rani',    husband:'Rajesh Kumar',    occupation:'Dairy Farming',   nominee:'Rajesh Kumar (Husband)'},
+      {name:'Savita Devi',   husband:'Mahender Singh',  occupation:'Agriculture',     nominee:'Mahender Singh (Husband)'},
+      {name:'Geeta Kumari',  husband:'Naresh Kumar',    occupation:'Tailoring',       nominee:'Naresh Kumar (Husband)'},
+      {name:'Radha Devi',    husband:'Satpal Singh',    occupation:'Petty Shop',      nominee:'Satpal Singh (Husband)'},
+      {name:'Suman Lata',    husband:'Jai Bhagwan',     occupation:'Handicrafts',     nominee:'Jai Bhagwan (Husband)'},
+      {name:'Kavita Rani',   husband:'Dharmender',      occupation:'Dairy Farming',   nominee:'Dharmender (Husband)'},
+      {name:'Neelam Devi',   husband:'Ravinder Singh',  occupation:'Agriculture',     nominee:'Ravinder Singh (Husband)'},
+      {name:'Usha Rani',     husband:'Baljeet Singh',   occupation:'Poultry Farming', nominee:'Baljeet Singh (Husband)'},
+      {name:'Vimla Devi',    husband:'Krishan Kumar',   occupation:'Tailoring',       nominee:'Krishan Kumar (Husband)'},
+      {name:'Shanti Devi',   husband:'Hoshiyar Singh',  occupation:'Petty Shop',      nominee:'Hoshiyar Singh (Husband)'}
+    ];
+    const newMembers = memberSeed.map((s,idx)=>({
+      id: nextId('MEM'), name:s.name, fatherHusband:s.husband, relation:'W/o', gender:'Female',
+      mobile:'98111'+String(10001+idx).padStart(5,'0'),
+      email:s.name.toLowerCase().replace(/[^a-z]+/g,'.')+'@sample-shg.in',
+      village: DB.profile.village||'Kasan', doj:'2025-04-01', status:'Active', occupation:s.occupation, nominee:s.nominee,
+      bankAccno:'3892145'+String(6800+idx).padStart(4,'0'), bankIfsc:'SBIN0007865', sample:true
+    }));
+    DB.members = DB.members.concat(newMembers);
+
+    // --- Opening balances (only if this device has no cash/bank figures yet) ---
+    if(accountBalance('CASH')===0 && accountBalance('BANK')===0){
+      try{ postOpeningBalances(20000, 80000, '2025-04-01'); DB.settings.sampleOpeningApplied = true; }catch(e){}
+    }
+
+    // --- Revolving Fund — ₹20,000 (RF has no repayment feature in this app; a receipt is the whole record) ---
+    const RF_DATE = '2025-04-07';
+    try{
+      postTxn({date:RF_DATE, type:'Revolving Fund Receipt', debit:'BANK', credit:'REVOLVING_FUND', amount:20000, narration:'Revolving Fund received from '+(DB.profile.voClf||'Village Organisation')});
+      DB.revolvingFund.push({date:RF_DATE, source:(DB.profile.voClf||'Village Organisation'), amount:20000, rate:0, period:60, bank:'BANK', sample:true});
+    }catch(e){}
+
+    // --- CIF — ₹1,50,000, received then partly repaid ---
+    const CIF_DATE = '2025-05-02';
+    const cifRec = { id: nextId('CIF'), date:CIF_DATE, source:(DB.profile.voClf||'Village Organisation')+'/CLF', amount:150000, rate:9,
+      period:36, interestMethod:'reducing', frequency:'Monthly', bank:'BANK', status:'Active', sample:true };
+    try{
+      postTxn({date:CIF_DATE, type:'CIF Receipt', debit:'BANK', credit:'CIF', amount:150000, cifId:cifRec.id, narration:'CIF received from '+cifRec.source+' ('+cifRec.id+')'});
+      DB.cif.push(cifRec);
+    }catch(e){}
+    const CIF_REPAY_DATE = '2026-02-02';
+    if(CIF_REPAY_DATE<=todayStr()){
+      try{
+        const cifOut = cifTrancheOutstanding(cifRec.id);
+        const cifRP = Math.min(15000, cifOut);
+        const cifRI = Math.round(cifOut*cifRec.rate/1200);
+        if(cifRP>0) postTxn({date:CIF_REPAY_DATE, type:'CIF Repayment', debit:'CIF', credit:'BANK', amount:cifRP, cifId:cifRec.id,
+          narration:'Principal repaid — '+cifRec.id+' — instalment repayment to '+cifRec.source});
+        if(cifRI>0) postTxn({date:CIF_REPAY_DATE, type:'CIF Interest', debit:'INTEREST_EXPENSE', credit:'BANK', amount:cifRI, cifId:cifRec.id,
+          narration:'Interest paid — '+cifRec.id});
+        if(cifTrancheOutstanding(cifRec.id)<=0.5) cifRec.status='Closed';
+      }catch(e){}
+    }
+
+    // --- Bank Loan to SHG: Term Loan ---
+    const tl = { id: nextId('BKLN'), type:'TL', loanAccountNo:'TL-SBI-778899', sanctionDate:'2025-04-05', sanctionedAmount:300000,
+      rate:9.5, tenureMonths:36, bankAccount:bankAcctStr, repayFrequency:'Monthly', instalmentAmount:9500, nextDueDate:'',
+      narration:'Term Loan availed for group livelihood & income-generation activities', status:'Active',
+      interestSlabs:[{fromDate:'2025-04-05', rate:9.5}], sample:true };
+    DB.bankLoans.push(tl);
+    logAudit('BANK_LOAN_SANCTIONED', tl.id+' (TL, A/c No. '+tl.loanAccountNo+') sanctioned — '+rupee(300000));
+    try{
+      postTxn({date:'2025-04-07', type:'Bank Loan Drawal', debit:'BANK', credit:'BANK_TL', amount:200000, bankLoanId:tl.id,
+        narration:'Drawal against '+tl.id+' (TL) [A/c No. '+tl.loanAccountNo+' → '+bankAcctStr+'] — full disbursement received into SHG bank account'});
+      tl.nextDueDate = addPeriod('2025-04-07',1,'Monthly');
+    }catch(e){}
+    [['2025-07-10',15000,4750], ['2026-01-10',15000,4275], ['2026-07-10',15000,3800]].forEach(([d,pr,it])=>{
+      if(d>todayStr() || tl.status==='Closed') return;
+      try{
+        const outstanding = bankLoanOutstanding(tl.id);
+        const rp = Math.min(pr, outstanding);
+        if(rp<=0) return;
+        postTxn({date:d, type:'Bank Loan Repayment', debit:'BANK_TL', credit:'BANK', amount:rp, bankLoanId:tl.id,
+          narration:'Principal repaid — '+tl.id+' (TL) [A/c No. '+tl.loanAccountNo+' ← '+bankAcctStr+'] — instalment repayment'});
+        if(it>0) postTxn({date:d, type:'Bank Loan Interest', debit:'INTEREST_EXPENSE', credit:'BANK', amount:it, bankLoanId:tl.id,
+          narration:'Interest paid — '+tl.id+' (TL) [A/c No. '+tl.loanAccountNo+' ← '+bankAcctStr+'] — instalment interest'});
+        if(bankLoanOutstanding(tl.id)<=0.5){ tl.status='Closed'; tl.nextDueDate=''; }
+        else tl.nextDueDate = addPeriod(d, 1, tl.repayFrequency||'Monthly');
+      }catch(e){}
+    });
+
+    // --- Bank Loan to SHG: Cash Credit ---
+    const cc = { id: nextId('BKLN'), type:'CC', loanAccountNo:'CC-SBI-556677', sanctionDate:'2025-04-05', sanctionedAmount:150000,
+      rate:11, tenureMonths:0, bankAccount:bankAcctStr, repayFrequency:'Quarterly', instalmentAmount:4125, nextDueDate:'',
+      narration:'Cash Credit facility for working-capital support to internal lending', status:'Active',
+      interestSlabs:[{fromDate:'2025-04-05', rate:11}], sample:true };
+    DB.bankLoans.push(cc);
+    logAudit('BANK_LOAN_SANCTIONED', cc.id+' (CC, A/c No. '+cc.loanAccountNo+') sanctioned — '+rupee(150000));
+    try{
+      postTxn({date:'2025-04-09', type:'Bank Loan Drawal', debit:'BANK', credit:'BANK_CC', amount:80000, bankLoanId:cc.id,
+        narration:'Drawal against '+cc.id+' (CC) [A/c No. '+cc.loanAccountNo+' → '+bankAcctStr+'] — working-capital drawdown'});
+      cc.nextDueDate = addPeriod('2025-04-09',1,'Quarterly');
+    }catch(e){}
+    let lastCCInt = '2025-04-09';
+    ['2025-07-09','2026-01-09','2026-07-09'].forEach(d=>{
+      if(d>todayStr()) return;
+      try{
+        const calc = computeBankLoanInterestSlabwise(cc.id, lastCCInt, d);
+        if(calc.total>0) postTxn({date:d, type:'Bank Loan Interest', debit:'INTEREST_EXPENSE', credit:'BANK', bankLoanId:cc.id, amount:calc.total,
+          narration:'Interest paid — '+cc.id+' (CC) [A/c No. '+cc.loanAccountNo+' ← '+bankAcctStr+'] — slab-wise interest'});
+        lastCCInt = d;
+        cc.nextDueDate = addPeriod(d, 1, cc.repayFrequency||'Quarterly');
+      }catch(e){}
+    });
+    if('2026-02-09'<=todayStr()){
+      try{
+        const ccOut = bankLoanOutstanding(cc.id);
+        const ccRP = Math.min(20000, ccOut);
+        if(ccRP>0){
+          postTxn({date:'2026-02-09', type:'Bank Loan Repayment', debit:'BANK_CC', credit:'BANK', amount:ccRP, bankLoanId:cc.id,
+            narration:'Principal repaid — '+cc.id+' (CC) [A/c No. '+cc.loanAccountNo+' ← '+bankAcctStr+'] — partial CC principal repayment'});
+          if(bankLoanOutstanding(cc.id)<=0.5){ cc.status='Closed'; cc.nextDueDate=''; }
+        }
+      }catch(e){}
+    }
+
+    // --- Member Loans: three "standalone" disbursement waves (like a real New Loan entry, not
+    // tied to a specific meeting) covering 14 of the 15 members; the 15th member's loan is
+    // sanctioned live in a meeting below (Wave C), so both disbursement paths are demonstrated ---
+    // Disbursed via BANK, not cash-in-hand — these standalone waves total well beyond the SHG's
+    // modest opening cash of ₹20,000 (a realistic amount for a village meeting's cash box), and
+    // cash-in-hand can never go negative (postTxn() itself refuses that). A bank transfer for a
+    // sanctioned loan is also simply how most SHGs actually disburse a larger loan in practice.
+    function disburseSampleLoan(member, principal, rate, instalments, purpose, dateStr){
+      if(dateStr>todayStr()) return null;
+      const loan = { id: nextId('LOAN'), memberId:member.id, purpose, sanctionDate:dateStr, disbursementDate:dateStr, mode:'BANK',
+        principal, interestRate:rate, instalments, frequency:'Monthly', interestMethod:'reducing', status:'Active',
+        nextDueDate: addPeriod(dateStr,1,'Monthly'), sample:true };
+      // IMPORTANT: post the disbursement FIRST, and only add the loan record to DB.loans if that
+      // succeeds. Pushing the record before postTxn() could leave an orphaned loan (a record with
+      // no matching transaction) if postTxn() ever throws, which produces a permanent "ledger balance
+      // and repayment schedule disagree" Data Quality defect. See saveLoan()/seedDemoDataCore() for
+      // the same fix applied consistently across every loan-creation path.
+      try{
+        postTxn({date:dateStr, type:'Disbursement', debit:'MEMBER_LOANS', credit:'BANK', amount:principal, memberId:member.id, loanId:loan.id,
+          narration:'Loan disbursed (Bank transfer) — '+member.name});
+        DB.loans.push(loan);
+        logAudit('LOAN_SANCTION', loan.id+' sanctioned & disbursed for '+member.name+' — '+rupee(principal));
+      }catch(e){}
+      return loan;
+    }
+    const wavePurposes = ['Dairy animal purchase','Tailoring equipment','Agricultural inputs','Petty shop stock','Handicraft raw material','Dairy animal purchase','Agricultural inputs','Petty shop stock'];
+    newMembers.slice(0,8).forEach((m,idx)=>disburseSampleLoan(m, 6000+idx*1000, 12, 10, wavePurposes[idx], '2025-04-02'));
+    const wavePurposesB = ['Poultry farming','Handicraft raw material','Dairy animal purchase','Agricultural inputs'];
+    newMembers.slice(8,12).forEach((m,idx)=>disburseSampleLoan(m, 8000+idx*1500, 12, 10, wavePurposesB[idx], '2025-10-02'));
+    disburseSampleLoan(newMembers[13], 9000, 13, 6, 'Tailoring equipment upgrade', '2026-06-02');
+    disburseSampleLoan(newMembers[14], 9500, 13, 6, 'Petty shop expansion', '2026-06-02');
+
+    // --- Monthly meetings: 1-Apr-2025 through the current month, ₹100/member/month savings,
+    // full attendance, loan repayments, a filled agenda every time, plus periodic expense,
+    // fine, withdrawal, bank deposit and reconciliation entries so every optional field on the
+    // Meeting record is exercised at least once across the run. ---
+    const ymAdd = (ym,n)=>{ const [y,m]=ym.split('-').map(Number); const d=new Date(y,m-1+n,1); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0'); };
+    const monthsBetweenYM = (a,b)=>{ const [ay,am]=a.split('-').map(Number); const [by,bm]=b.split('-').map(Number); return (by-ay)*12+(bm-am); };
+    const today = new Date();
+    const endYM = today.getFullYear()+'-'+String(today.getMonth()+1).padStart(2,'0');
+    const totalMonths = monthsBetweenYM('2025-04', endYM);
+    const presentIds = newMembers.map(m=>m.id);
+
+    for(let i=0; i<=totalMonths; i++){
+      const ym = ymAdd('2025-04', i);
+      const dateStr = ym+'-04';
+      if(dateStr>todayStr()) break;
+      if(isPeriodClosed(dateStr)) continue;
+      const meetingId = nextId('MTG');
+      let savingsTotal=0, principalTotal=0, interestTotal=0, fineTotal=0, wdTotal=0, newLoansTotal=0;
+
+      newMembers.forEach(m=>{
+        try{ postTxn({date:dateStr, type:'Savings', debit:'CASH', credit:'MEMBER_SAVINGS', amount:100, memberId:m.id, meetingId,
+          narration:'Meeting savings — '+m.name}); savingsTotal += 100; }catch(e){}
+      });
+
+      // A live, meeting-sanctioned new loan for the 15th member (Wave C) — the other 14 members'
+      // loans were disbursed via the standalone New Loan path above.
+      if(i===3){
+        const nlMember = newMembers[12];
+        const loan = { id: nextId('LOAN'), memberId:nlMember.id, purpose:'Poultry shed construction', sanctionDate:dateStr, disbursementDate:dateStr, mode:'CASH',
+          principal:7000, interestRate:11, instalments:8, frequency:'Monthly', interestMethod:'reducing', status:'Active',
+          nextDueDate: addPeriod(dateStr,1,'Monthly'), sample:true };
+        try{
+          postTxn({date:dateStr, type:'Disbursement', debit:'MEMBER_LOANS', credit:'CASH', amount:7000, memberId:nlMember.id, loanId:loan.id, meetingId,
+            narration:'Loan disbursed — '+nlMember.name+' (sanctioned in meeting)'});
+          DB.loans.push(loan);
+          logAudit('LOAN_SANCTION', loan.id+' sanctioned & disbursed for '+nlMember.name+' — '+rupee(7000)+' (via meeting)');
+          newLoansTotal += 7000;
+        }catch(e){}
+      }
+
+      // Loan repayments — every sample loan disbursed in an EARLIER calendar month than this
+      // meeting (never the same month it was disbursed in, which would collect an instalment
+      // before one is actually due) gets its reducing-balance instalment collected here, capped
+      // at whatever is actually still outstanding/due so nothing ever over-posts. Interest is
+      // charged only on the principal actually outstanding BEFORE this instalment's principal is
+      // deducted — the same reducing-balance definition generateLoanSchedule() uses everywhere
+      // else — never a flat rate on the original principal.
+      DB.loans.filter(l=>l.sample && l.status==='Active' && l.disbursementDate<dateStr && l.disbursementDate.slice(0,7)!==dateStr.slice(0,7)).forEach(loan=>{
+        try{
+          const outstanding = loanOutstanding(loan.id).principal;
+          if(outstanding<=0.5) return;
+          const inst = Math.round(loan.principal/loan.instalments);
+          const rp = Math.min(inst, outstanding);
+          const ri = Math.round(outstanding*loan.interestRate/1200);
+          postTxn({date:dateStr, type:'Loan Repayment', debit:'CASH', credit:'MEMBER_LOANS', amount:rp, memberId:loan.memberId, loanId:loan.id, meetingId,
+            narration:'Principal repayment — '+memberName(loan.memberId)+' ('+loan.id+')'});
+          principalTotal += rp;
+          if(ri>0){
+            postTxn({date:dateStr, type:'Interest Received', debit:'CASH', credit:'INTEREST_INCOME', amount:ri, memberId:loan.memberId, loanId:loan.id, meetingId,
+              narration:'Interest received — '+memberName(loan.memberId)+' ('+loan.id+')'});
+            interestTotal += ri;
+          }
+          if(loanEligibleForClosure(loan)){ loan.status='Closed'; loan.nextDueDate=''; logAudit('CLOSE_LOAN', loan.id+' marked closed (fully repaid)'); }
+        }catch(e){}
+      });
+
+      // A token fine (once) and a token savings withdrawal (once), so both fields are exercised.
+      if(i===5){ try{ postTxn({date:dateStr, type:'Fine', debit:'CASH', credit:'FINE_INCOME', amount:20, memberId:newMembers[2].id, meetingId,
+        narration:'Fine for late arrival — '+newMembers[2].name}); fineTotal += 20; }catch(e){} }
+      if(i===10){ try{ postTxn({date:dateStr, type:'Savings Withdrawal', debit:'MEMBER_SAVINGS', credit:'CASH', amount:300, memberId:newMembers[5].id, meetingId,
+        narration:'Savings withdrawal — '+newMembers[5].name+' (medical need)'}); wdTotal += 300; }catch(e){} }
+
+      // A small meeting expense every time (Stationery, approved by the Secretary) — every
+      // meeting's Expense field is filled, not just left at zero.
+      try{ postTxn({date:dateStr, type:'Expense', debit:'EXP_Stationery', credit:'CASH', amount:100, meetingId,
+        narration:'Stationery & register expense — Approved by '+(DB.profile.secretary||'Secretary')}); }catch(e){}
+
+      // A periodic bank deposit of surplus cash, filling the Meeting record's bankDeposit field
+      // (amount/bankAccount/ref) at least several times across the run.
+      let bankDeposit = null;
+      if(i%3===2){
+        const depositAmt = Math.min(5000, Math.max(0, accountBalance('CASH')));
+        if(depositAmt>100){
+          const ref = 'DEP-'+dateStr.replace(/-/g,'');
+          try{
+            postTxn({date:dateStr, type:'Bank Deposit', debit:'BANK', credit:'CASH', amount:depositAmt, meetingId,
+              narration:'Cash deposited to bank (meeting collection) — '+bankAcctStr+' · Ref# '+ref+' · Routine monthly surplus deposit'});
+            bankDeposit = {amount:depositAmt, bankAccount:bankAcctStr, ref};
+          }catch(e){}
+        }
+      }
+
+      const attendanceNote = 'Present ('+presentIds.length+'): '+newMembers.map(m=>m.name).join(', ')+'. Absent (0): —.';
+      const agendaItem = SAMPLE_AGENDA_TOPICS[i % SAMPLE_AGENDA_TOPICS.length];
+      const minutes = [{topic:'Attendance', discussion:attendanceNote}, agendaItem];
+
+      const totalCollection = Math.round((savingsTotal+principalTotal+interestTotal+fineTotal)*100)/100;
+      // A single deliberate small reconciliation mismatch (once), so the "counted vs entries"
+      // difference feature is also demonstrated — every other meeting reconciles exactly.
+      const actualReceived = (i===8) ? Math.round((totalCollection-50)*100)/100 : totalCollection;
+
+      DB.meetings.push({
+        id: meetingId, date:dateStr, place:meetingPlace, totalMembers:newMembers.length, present:newMembers.length,
+        presentIds:presentIds.slice(), absentIds:[],
+        totals:{savings:savingsTotal, principal:principalTotal, interest:interestTotal, fines:fineTotal, withdrawals:wdTotal, newLoans:newLoansTotal, expenses:100},
+        actualReceived, mode:'CASH', closingCash:accountBalance('CASH'), minutes, bankDeposit,
+        postedBy:DB.settings.currentUserName, postedAt:nowStamp(), sample:true
+      });
+      logAudit('POST_MEETING', meetingId+' on '+dateStr+' — '+newMembers.length+'/'+newMembers.length+' present, total collection '+rupee(totalCollection));
+    }
+
+    DB.settings.sampleDataLoaded = true;
+    logAudit('LOAD_SAMPLE','Complete Sample Data generated (2025-04-01 to '+todayStr()+')');
+  } finally {
+    SAMPLE_MODE = false;
+  }
+}
+function loadCompleteSampleData(){
+  if(DB.settings.sampleDataLoaded){ alert('Complete Sample Data is already loaded. Use "Clear Sample Data" first if you want to regenerate it.'); return; }
+  if(!confirm('This will add a fully-filled sample SHG — 15 members, monthly meetings with agenda from 1-Apr-2025, savings, member loans, a Revolving Fund receipt, a CIF tranche and a Term Loan + Cash Credit facility — clearly tagged as SAMPLE and independent of Demo Data. Continue?')) return;
+  seedCompleteSampleData();
+  flash('ok','Complete Sample Data loaded — every record is tagged internally and can be removed cleanly any time with "Clear Sample Data" in Backup & Restore. Use "Download Sample Data (.json)" there to keep a copy, or to re-import it later for verification.');
+  render();
+}
+function clearSampleData(){
+  if(!DB.settings.sampleDataLoaded && !DB.members.some(m=>m.sample)){ alert('No Complete Sample Data is currently loaded.'); return; }
+  if(!confirm('Remove all Complete Sample Data records? Your real SHG data (if any) and any separately-loaded Demo Data will not be touched.')) return;
+  DB.members = DB.members.filter(m=>!m.sample);
+  DB.loans = DB.loans.filter(l=>!l.sample);
+  DB.meetings = DB.meetings.filter(mt=>!mt.sample);
+  DB.cif = DB.cif.filter(c=>!c.sample);
+  DB.revolvingFund = DB.revolvingFund.filter(r=>!r.sample);
+  DB.bankLoans = DB.bankLoans.filter(b=>!b.sample);
+  DB.transactions = DB.transactions.filter(t=>!t.sample);
+  if(DB.settings.sampleProfileApplied){
+    Object.assign(DB.profile, {name:'', shgId:'', state:'', district:'', block:'', gp:'', village:'', voClf:'',
+      formationDate:'', president:'', secretary:'', treasurer:'', contact:''});
+    DB.settings.sampleProfileApplied = false;
+  }
+  if(DB.settings.sampleBankApplied){
+    DB.profile.banks = DB.profile.banks.filter(b=>b.accno!=='38921456700');
+    DB.settings.sampleBankApplied = false;
+  }
+  if(DB.settings.sampleOpeningApplied){
+    DB.settings.openingCash = 0; DB.settings.openingBank = 0; DB.settings.openingDate = '';
+    DB.settings.sampleOpeningApplied = false;
+  }
+  DB.settings.sampleDataLoaded = false;
+  logAudit('CLEAR_SAMPLE','All Complete Sample Data records removed');
+  flash('ok','Complete Sample Data cleared.');
+  ROUTE='dashboard'; render();
+}
+// Downloads exactly the sample-tagged subset of records, in the same shape importMergeJSON()
+// expects — so after clearing Complete Sample Data from the app, this file can be brought back
+// in via "Import / Upload Additional Data (Merge)" in Backup & Restore, purely for verification/
+// learning, without needing to click "Load Complete Sample Data" again.
+function downloadSampleDataJSON(){
+  if(!DB.members.some(m=>m.sample)){ alert('No Complete Sample Data is currently loaded — nothing to download.'); return; }
+  const data = {
+    members: DB.members.filter(m=>m.sample),
+    loans: DB.loans.filter(l=>l.sample),
+    meetings: DB.meetings.filter(mt=>mt.sample),
+    cif: DB.cif.filter(c=>c.sample),
+    revolvingFund: DB.revolvingFund.filter(r=>r.sample),
+    bankLoans: DB.bankLoans.filter(b=>b.sample),
+    transactions: DB.transactions.filter(t=>t.sample),
+    expenseCategories: DB.expenseCategories.slice()
+  };
+  downloadFile('shg_complete_sample_data_'+todayStr()+'.json', JSON.stringify(data,null,2), 'application/json');
+  logAudit('SAMPLE_DATA_EXPORT','Complete Sample Data downloaded for records/re-import');
+}
+
+/* ============================================================ INIT ============================================================ */
+// Last-resort safety net: every user-triggered action already has its own try/catch (each form
+// submit / button handler catches its own errors, flashes a message and re-renders), but this
+// single-file app has many small onclick="..." handlers, and a bug in any one of them — or a
+// rejected Promise anywhere — would otherwise surface as a silently frozen or blank screen with
+// no way back except losing whatever was on screen by reloading. These two handlers catch
+// anything that slips through, tell the user plainly instead of going silent, and try to recover
+// the current screen rather than leaving it dead. A small re-entrancy guard stops this from
+// looping forever if the recovery render() itself throws.
+let HANDLING_GLOBAL_ERROR = false;
+function handleUncaughtError(err){
+  console.error('Unhandled error', err);
+  if(HANDLING_GLOBAL_ERROR) return; // avoid looping if recovery itself fails
+  HANDLING_GLOBAL_ERROR = true;
+  try{
+    flash('error', 'Something went wrong and was stopped before it could cause further problems: ' + ((err&&err.message)||err||'unknown error') + '. Nothing you had entered on this screen was saved by this action — please check and redo it if needed.');
+    render();
+  }catch(e2){ console.error('Recovery render also failed', e2); }
+  finally{ HANDLING_GLOBAL_ERROR = false; }
+}
+window.addEventListener('error', function(ev){ handleUncaughtError(ev && ev.error || (ev&&ev.message)); });
+window.addEventListener('unhandledrejection', function(ev){ handleUncaughtError(ev && ev.reason); });
+loadDB();
+if(location.hash) ROUTE = location.hash.replace('#','')||'dashboard';
+window.addEventListener('hashchange', ()=>{ ROUTE = location.hash.replace('#','')||'dashboard'; render(); });
+if(!DB.members.length && !DB.settings.autoSeeded){
+  // First run on this device: fill and keep sample demo data automatically so the app is never empty.
+  seedDemoDataCore();
+  DB.settings.autoSeeded = true;
+}
+render();
+window.loadDemoData = loadDemoData;
+window.clearDemoData = clearDemoData;
